@@ -1,0 +1,171 @@
+import os
+import bpy
+
+from . import deselect_all, set_selection, merge_armatures, purge_all
+
+
+def apply_modifiers(obj, modifiers=None):
+    set_selection([obj])
+    bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
+    modifiers = modifiers if modifiers is not None else [m.name for m in obj.modifiers if m.type != 'ARMATURE']
+    for modifier in modifiers:
+        bpy.ops.object.modifier_apply(modifier=modifier)
+
+
+def cats_join(objects):
+    print(f'joining meshes: {objects}')
+    set_selection(objects)
+    bpy.ops.cats_manual.join_meshes_selected()
+    return bpy.context.active_object
+
+
+def collect_objects(target, collected, visited=set()):
+    visited.add(target.name)
+    for obj in target.objects:
+        if obj.type == 'EMPTY' and obj.name.startswith('import='):
+            import_name = obj.name.split('=', 1)[1]
+            print('processing import ' + import_name)
+            if import_name not in visited and import_name in bpy.data.collections:
+                collect_objects(bpy.data.collections[import_name], collected, visited)
+        else:
+            collected.add(obj)
+    return collected
+
+
+def bake_collection(collection, export_directory):
+    # if 'Dildo' not in collection.name and 'Wireframe' not in collection.name:
+    #    return
+    deselect_all()
+    print(f'baking collection {collection.name}')
+    file = collection.name
+    name = file.split('/')[-1]
+    if file + ' baked' in collection.children:
+        baked_collection = collection.children[file + ' baked']
+    else:
+        bpy.ops.collection.create(name=file + ' baked')
+        baked_collection = bpy.data.collections[file + ' baked']
+        baked_collection.use_fake_user = False
+        collection.children.link(baked_collection)
+
+    for obj in list(baked_collection.objects):
+        baked_collection.objects.unlink(obj)
+    purge_all()
+
+    floor_z = 0
+    meshes = {}
+    armature_modifiers = []
+    armatures = {}
+    input_objects = []
+    input_objects += list(collection.objects)
+    for child in collection.children:
+        if not child.name.endswith(' baked'):
+            input_objects += list(child.objects)
+    input_objects = sorted(set(input_objects), key=lambda obj: obj.name)
+
+    print('all objects:')
+    print('\n'.join(obj.name for obj in input_objects))
+
+    masks = set(obj.name.split('=', 1)[1] for obj in input_objects if obj.name.startswith('mask='))
+
+    for obj in input_objects:
+        if obj.type == 'EMPTY' and obj.name.startswith('floor.'):
+            floor_z = obj.location.z
+        if obj.type == 'MESH':
+            baked_object = obj.copy()
+            baked_object.data = baked_object.data.copy()
+            baked_collection.objects.link(baked_object)
+            submesh = obj.name.split('mesh=')[-1] if 'mesh=' in obj.name else name
+            if submesh not in meshes:
+                meshes[submesh] = []
+            meshes[submesh].append(baked_object)
+            set_selection([baked_object])
+            bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
+            print(f'cloned object {obj.name} -> {baked_object.name}')
+
+            for modifier in baked_object.modifiers:
+                if modifier.type == 'MASK':
+                    bpy.ops.object.modifier_remove(modifier=modifier.name)
+
+            for mask in masks:
+                if mask in baked_object.vertex_groups:
+                    bpy.ops.object.modifier_add(type='MASK')
+                    baked_object.modifiers[-1].invert_vertex_group = True
+                    baked_object.modifiers[-1].vertex_group = mask
+
+            for modifier in baked_object.modifiers:
+                if modifier.type == 'ARMATURE':
+                    armature = armatures.get(modifier.object.name)
+                    if not armature:
+                        armature = modifier.object.copy()
+                        armature.data = armature.data.copy()
+                        baked_collection.objects.link(armature)
+                        armatures[modifier.object.name] = armature
+                        print(f'cloned armature {modifier.object.name} -> {armature.name}')
+                    modifier.object = armature
+                    armature_modifiers.append(modifier)
+                else:
+                    bpy.ops.object.modifier_apply(modifier=modifier.name)
+    armatures = sorted(armatures.values(), key=lambda obj: obj.location.z)
+
+    main_armature = None
+    synthetic_armature = None
+    if len(armatures) > 1:
+        main_armature = armatures[0]
+        merge_armatures(main_armature, armatures[1:])
+    elif len(armatures) == 1:
+        main_armature = armatures[0]
+    else:
+        bpy.ops.object.armature_add(radius=0.1, align='WORLD', location=(0, 0, 0))
+        synthetic_armature = bpy.context.active_object
+        synthetic_armature.users_collection[0].objects.unlink(synthetic_armature)
+        baked_collection.objects.link(synthetic_armature)
+        synthetic_armature.data.bones[0].name = name
+        main_armature = synthetic_armature
+    main_armature = bpy.data.objects[main_armature.name]
+    set_selection([main_armature] + [m for l in meshes.values() for m in l])
+
+    bpy.ops.object.parent_set(type='OBJECT')
+    bpy.context.scene.armature = main_armature.name  # why do I have to do this? this attribute isn't in the docs
+    main_meshes = {}
+    for mesh_name, mesh_list in meshes.items():
+        main_meshes[mesh_name] = cats_join(mesh_list)
+        main_meshes[mesh_name].name = mesh_name
+        for mod in main_meshes[mesh_name].modifiers:
+            if mod.type == 'ARMATURE':
+                mod.object = main_armature
+
+    set_selection([main_armature])
+    bpy.ops.object.mode_set(mode='POSE', toggle=False)
+    try:
+        bpy.ops.cats_manual.pose_to_rest()
+    except RuntimeError as e:
+        if 'bpy.ops.object.hide_view_clear.poll' not in str(e):
+            raise e
+    for pose_bone in main_armature.pose.bones:
+        for constraint in pose_bone.constraints:
+            pose_bone.constraints.remove(constraint)
+    bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
+    if 'Armature' in bpy.data.objects:
+        bpy.data.objects['Armature'].name = '_Armature'
+    main_armature.name = 'Armature'
+
+    if synthetic_armature:
+        for main_mesh in main_meshes.values():
+            main_mesh.vertex_groups.new(name=name).add([v.index for v in main_mesh.data.vertices], 1, 'REPLACE')
+
+    main_armature.location.z -= floor_z
+    bpy.ops.object.transform_apply(location=True)
+    set_selection(baked_collection.objects)
+
+    filepath = os.path.join(export_directory, file) + ".fbx"
+    filedir = os.path.dirname(filepath)
+    os.makedirs(filedir, exist_ok=True)
+
+    bpy.ops.export_scene.fbx(
+        filepath=filepath,
+        check_existing=False,
+        use_selection=True,
+    )
+
+    collection.children.unlink(baked_collection)
+    purge_all()

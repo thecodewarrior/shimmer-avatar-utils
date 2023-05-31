@@ -1,0 +1,28 @@
+import bpy
+
+from ..utils.bake_collections import bake_collection
+
+
+class ExportCollectionsOperator(bpy.types.Operator):
+    """Tooltip"""
+    bl_idname = "code_utils.export_collections"
+    bl_label = "Export Collections"
+
+    @classmethod
+    def poll(cls, context):
+        return (
+                context.scene.code_utils_data.export_directory
+                and context.scene.code_utils_data.export_collection_name
+                and context.view_layer.layer_collection.children[context.scene.code_utils_data.export_collection_name]
+        )
+
+    def execute(self, context):
+        export_directory = context.scene.code_utils_data.export_directory
+        export_collection_name = context.scene.code_utils_data.export_collection_name
+        root_collection = context.view_layer.layer_collection.children[export_collection_name]
+        root_collection.hide_viewport = False
+        for collection in bpy.data.collections[export_collection_name].children:
+            root_collection.children[collection.name].hide_viewport = False
+            bake_collection(collection, export_directory)
+            root_collection.children[collection.name].hide_viewport = True
+        return {'FINISHED'}

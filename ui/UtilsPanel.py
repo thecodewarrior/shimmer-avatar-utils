@@ -1,0 +1,63 @@
+import os
+import bpy
+
+
+class ExportCollectionsPanel(bpy.types.Panel):
+    bl_idname = 'VIEW3D_PT_code_utils__export_collections'
+    bl_category = "Code's Utils"
+    bl_label = "Export Collections"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+
+    def draw(self, context):
+        layout = self.layout
+        scn = context.scene
+
+        col = layout.column()
+        row = col.row(align=True)
+        row.prop(scn.code_utils_data, 'export_directory', text='Directory')
+        row.operator("code_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
+        row = col.row(align=True)
+        row.prop(scn.code_utils_data, 'export_collection_name', text='Collection')
+        row = col.row(align=True)
+        row.operator('code_utils.export_collections', icon="EXPORT", text='Export Collections')
+
+
+class OtherPanel(bpy.types.Panel):
+    bl_idname = 'VIEW3D_PT_code_utils__other'
+    bl_category = "Code's Utils"
+    bl_label = "Other"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+
+    def draw(self, context):
+        layout = self.layout
+        scn = context.scene
+
+        col = layout.column()
+        row = col.row(align=True)
+        row.operator('code_utils.remove_empty_groups', icon="GROUP_VERTEX", text='Remove Empty Groups')
+        row.operator('code_utils.create_bone_mesh', icon="BONE_DATA", text='Create Bone Mesh')
+
+class ExportDirectoryFileSelector(bpy.types.Operator):
+    bl_idname = "code_utils.export_directory_file_selector"
+    bl_label = "Select Export Root"
+
+    directory: bpy.props.StringProperty(
+        name="Export Root",
+        description="Where I will save my stuff"
+    )
+
+    def execute(self, context):
+        userpath = self.directory
+        print('Selected path: ' + userpath)
+        if not os.path.isdir(userpath):
+            msg = "Please select a directory not a file\n" + userpath
+            self.report({'WARNING'}, msg)
+            return {'CANCELLED'}
+        context.scene.code_utils_data.export_directory = userpath
+        return {'FINISHED'}
+
+    def invoke(self, context, event) -> None:
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
