@@ -19,8 +19,12 @@ class ExportCollectionsPanel(bpy.types.Panel):
         row.operator("code_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
         row = col.row(align=True)
         row.prop(scn.code_utils_data, 'export_collection_name', text='Collection')
-        row = col.row(align=True)
-        row.operator('code_utils.export_collections', icon="EXPORT", text='Export Collections')
+        root_name = scn.code_utils_data.export_collection_name
+        if root_name and bpy.data.collections[root_name]:
+            for collection in bpy.data.collections[root_name].children:
+                button = col.operator('code_utils.export_collections', icon="EXPORT", text=collection.name)
+                button.export_collection = collection.name
+        col.operator('code_utils.export_collections', icon="EXPORT", text='Export All')
 
 
 class OtherPanel(bpy.types.Panel):
