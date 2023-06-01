@@ -1,5 +1,6 @@
 import os
 import bpy
+import mathutils
 
 from . import deselect_all, set_selection, merge_armatures, purge_all
 
@@ -24,7 +25,7 @@ def collect_objects(target, collected, visited=set()):
     for obj in target.objects:
         if obj.type == 'EMPTY' and obj.name.startswith('import='):
             import_name = obj.name.split('=', 1)[1]
-            print('processing import ' + import_name)
+            #print('processing import ' + import_name)
             if import_name not in visited and import_name in bpy.data.collections:
                 collect_objects(bpy.data.collections[import_name], collected, visited)
         else:
@@ -36,7 +37,7 @@ def bake_collection(collection, export_directory):
     # if 'Dildo' not in collection.name and 'Wireframe' not in collection.name:
     #    return
     deselect_all()
-    print(f'baking collection {collection.name}')
+    #print(f'baking collection {collection.name}')
     file = collection.name
     name = file.split('/')[-1]
     if file + ' baked' in collection.children:
@@ -62,8 +63,8 @@ def bake_collection(collection, export_directory):
             input_objects += list(child.objects)
     input_objects = sorted(set(input_objects), key=lambda obj: obj.name)
 
-    print('all objects:')
-    print('\n'.join(obj.name for obj in input_objects))
+    #print('all objects:')
+    #print('\n'.join(obj.name for obj in input_objects))
 
     masks = set(obj.name.split('=', 1)[1] for obj in input_objects if obj.name.startswith('mask='))
 
@@ -107,6 +108,9 @@ def bake_collection(collection, export_directory):
                     bpy.ops.object.modifier_apply(modifier=modifier.name)
     armatures = sorted(armatures.values(), key=lambda obj: obj.location.z)
 
+    origins = {mesh_name: sum([m.location for m in mesh_list], start=mathutils.Vector((0, 0, 0))) / len(mesh_list) for
+               mesh_name, mesh_list in meshes.items()}
+
     main_armature = None
     synthetic_armature = None
     if len(armatures) > 1:
@@ -126,13 +130,23 @@ def bake_collection(collection, export_directory):
 
     bpy.ops.object.parent_set(type='OBJECT')
     bpy.context.scene.armature = main_armature.name  # why do I have to do this? this attribute isn't in the docs
-    main_meshes = {}
+    merged_meshes = {}
     for mesh_name, mesh_list in meshes.items():
-        main_meshes[mesh_name] = cats_join(mesh_list)
-        main_meshes[mesh_name].name = mesh_name
-        for mod in main_meshes[mesh_name].modifiers:
-            if mod.type == 'ARMATURE':
-                mod.object = main_armature
+        is_static = not any(mod.type == 'ARMATURE' for mesh in mesh_list for mod in mesh.modifiers)
+        print(f'merged center for {mesh_name} = {origins[mesh_name]}')
+        merged = cats_join(mesh_list) if len(mesh_list) > 1 else mesh_list[0]
+        merged.name = mesh_name
+        merged_meshes[mesh_name] = merged
+        if is_static:
+            set_selection([merged])
+            bpy.ops.object.parent_clear()
+            bpy.context.scene.cursor.location = origins[mesh_name]
+            bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
+            merged.location.z -= floor_z
+        else:
+            for mod in merged.modifiers:
+                if mod.type == 'ARMATURE':
+                    mod.object = main_armature
 
     set_selection([main_armature])
     bpy.ops.object.mode_set(mode='POSE', toggle=False)
@@ -150,11 +164,12 @@ def bake_collection(collection, export_directory):
     main_armature.name = 'Armature'
 
     if synthetic_armature:
-        for main_mesh in main_meshes.values():
-            main_mesh.vertex_groups.new(name=name).add([v.index for v in main_mesh.data.vertices], 1, 'REPLACE')
+        baked_collection.objects.unlink(synthetic_armature)
+    else:
+        set_selection([main_armature])
+        main_armature.location.z -= floor_z
+        bpy.ops.object.transform_apply(location=True)
 
-    main_armature.location.z -= floor_z
-    bpy.ops.object.transform_apply(location=True)
     set_selection(baked_collection.objects)
 
     filepath = os.path.join(export_directory, file) + ".fbx"
