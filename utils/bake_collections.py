@@ -56,11 +56,16 @@ def bake_collection(collection, export_directory):
     meshes = {}
     armature_modifiers = []
     armatures = {}
+    renamed = {}
     input_objects = []
     input_objects += list(collection.objects)
     for child in collection.children:
         if not child.name.endswith(' baked'):
             input_objects += list(child.objects)
+            if 'mesh=' in child.name:
+                rename = child.name.split('mesh=')[-1]
+                for obj in child.objects:
+                    renamed[obj] = rename
     input_objects = sorted(set(input_objects), key=lambda obj: obj.name)
 
     #print('all objects:')
@@ -75,7 +80,12 @@ def bake_collection(collection, export_directory):
             baked_object = obj.copy()
             baked_object.data = baked_object.data.copy()
             baked_collection.objects.link(baked_object)
-            submesh = obj.name.split('mesh=')[-1] if 'mesh=' in obj.name else name
+            if obj in renamed:
+                submesh = renamed[obj]
+            elif 'mesh=' in obj.name:
+                submesh = obj.name.split('mesh=')[-1]
+            else:
+                submesh = name
             if submesh not in meshes:
                 meshes[submesh] = []
             meshes[submesh].append(baked_object)

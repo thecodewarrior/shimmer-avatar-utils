@@ -22,9 +22,9 @@ class ExportCollectionsPanel(bpy.types.Panel):
         root_name = scn.code_utils_data.export_collection_name
         if root_name and bpy.data.collections[root_name]:
             for collection in bpy.data.collections[root_name].children:
-                button = col.operator('code_utils.export_collections', icon="EXPORT", text=collection.name)
-                button.export_collection = collection.name
-        col.operator('code_utils.export_collections', icon="EXPORT", text='Export All')
+                col.operator('code_utils.export_collections', icon="EXPORT",
+                             text=collection.name).export_collection = collection.name
+        col.operator('code_utils.export_collections', icon="EXPORT", text='Export All').export_collection = ""
 
 
 class OtherPanel(bpy.types.Panel):
