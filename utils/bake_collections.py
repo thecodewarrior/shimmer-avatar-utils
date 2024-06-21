@@ -34,11 +34,9 @@ def collect_objects(target, collected, visited=set()):
 
 
 def bake_collection(collection, export_directory):
-    # if 'Dildo' not in collection.name and 'Wireframe' not in collection.name:
-    #    return
     deselect_all()
-    #print(f'baking collection {collection.name}')
     file = collection.name
+    filepath = os.path.join(export_directory, file) + ".fbx"
     name = file.split('/')[-1]
     if file + ' baked' in collection.children:
         baked_collection = collection.children[file + ' baked']
@@ -51,6 +49,27 @@ def bake_collection(collection, export_directory):
     for obj in list(baked_collection.objects):
         baked_collection.objects.unlink(obj)
     purge_all()
+
+    fbx_scale = None
+    for obj in collection.objects:
+        if obj.type == 'EMPTY' and obj.name == 'fbx.unit=meter':
+            fbx_scale = 'FBX_SCALE_UNITS'
+        if obj.type == 'EMPTY' and obj.name == 'fbx.unit=cm':
+            fbx_scale = 'FBX_SCALE_NONE'
+
+    if fbx_scale is None:
+        if os.path.exists(filepath):
+            marker_name = 'fbx.unit=cm'
+            fbx_scale = 'FBX_SCALE_NONE'
+        else:
+            marker_name = 'fbx.unit=meter'
+            fbx_scale = 'FBX_SCALE_UNITS'
+        if marker_name not in bpy.data.objects:
+            bpy.ops.object.add(type='EMPTY')
+            new_marker = bpy.context.active_object
+            new_marker.name = marker_name
+            new_marker.users_collection[0].objects.unlink(new_marker)
+        collection.objects.link(bpy.data.objects[marker_name])
 
     floor_z = 0
     meshes = {}
@@ -182,7 +201,6 @@ def bake_collection(collection, export_directory):
 
     set_selection(baked_collection.objects)
 
-    filepath = os.path.join(export_directory, file) + ".fbx"
     filedir = os.path.dirname(filepath)
     os.makedirs(filedir, exist_ok=True)
 
@@ -190,6 +208,7 @@ def bake_collection(collection, export_directory):
         filepath=filepath,
         check_existing=False,
         use_selection=True,
+        apply_scale_options=fbx_scale,
     )
 
     collection.children.unlink(baked_collection)
