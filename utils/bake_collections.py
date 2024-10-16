@@ -178,6 +178,7 @@ def bake_collection(collection, export_directory):
                     mod.object = main_armature
 
     set_selection([main_armature])
+    main_armature.animation_data_clear()
     bpy.ops.object.mode_set(mode='POSE', toggle=False)
     try:
         bpy.ops.cats_manual.pose_to_rest()
