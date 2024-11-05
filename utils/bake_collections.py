@@ -137,6 +137,16 @@ def bake_collection(collection, export_directory):
                     bpy.ops.object.modifier_apply(modifier=modifier.name)
     armatures = sorted(armatures.values(), key=lambda obj: obj.location.z)
 
+    def get_armature_priority(obj):
+        if 'merge_priority=' not in obj.name:
+            return 0
+        try:
+            return float(obj.name.split('merge_priority=')[-1])
+        except e:
+            return 0
+
+    armatures = sorted(armatures, key=get_armature_priority, reverse=True)
+
     origins = {mesh_name: sum([m.location for m in mesh_list], start=mathutils.Vector((0, 0, 0))) / len(mesh_list) for
                mesh_name, mesh_list in meshes.items()}
 
