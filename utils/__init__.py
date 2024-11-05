@@ -85,7 +85,6 @@ def transfer_weights(obj, dest_name, sources):
                 dest_group.add([vertex.index], element.weight * factor, 'ADD')
                 source_group.add([vertex.index], element.weight * factor, 'SUBTRACT')
 
-
 def merge_armatures(destination, sources):
     for source in sources:
         if source.mode != 'OBJECT':
@@ -99,13 +98,16 @@ def merge_armatures(destination, sources):
             obj.parent = destination
 
     for source in sources:
-        for bone in source.data.bones:
-            if bone.name in destination.data.bones:
-                bone.name = bone.name + '##join'
+        merge_single_armature(destination, source)
+
+def merge_single_armature(destination, source):
+    for bone in source.data.bones:
+        if bone.name in destination.data.bones:
+            bone.name = bone.name + '##join'
 
     bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
     deselect_all()
-    select_objects([destination] + sources)
+    select_objects([destination, source])
     bpy.context.view_layer.objects.active = destination
     bpy.ops.object.join()
     bpy.ops.object.mode_set(mode='EDIT', toggle=False)
@@ -117,7 +119,6 @@ def merge_armatures(destination, sources):
         edit_bone.select = edit_bone.basename.endswith('##join')
     bpy.ops.armature.delete()
     bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
-
 
 def purge_all():
     for i in range(0, 10):
