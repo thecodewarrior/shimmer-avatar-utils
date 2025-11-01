@@ -76,6 +76,7 @@ def bake_collection(collection, export_directory):
     armature_modifiers = []
     armatures = {}
     renamed = {}
+    force_armatures = {}
     input_objects = []
     input_objects += list(collection.objects)
     for child in collection.children:
@@ -85,6 +86,13 @@ def bake_collection(collection, export_directory):
                 rename = child.name.split('mesh=')[-1]
                 for obj in child.objects:
                     renamed[obj] = rename
+            if 'force_armature=' in child.name:
+                armature_name = child.name.split('force_armature=')[-1]
+                if armature_name in bpy.data.objects:
+                    for obj in child.objects:
+                        force_armatures[obj] = bpy.data.objects[armature_name]
+                else:
+                    print(f'no armature named {armature_name}')
     input_objects = sorted(set(input_objects), key=lambda obj: obj.name)
 
     #print('all objects:')
@@ -111,6 +119,15 @@ def bake_collection(collection, export_directory):
             set_selection([baked_object])
             bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
             print(f'cloned object {obj.name} -> {baked_object.name}')
+
+            if obj in force_armatures:
+                armature_modifier = next((m for m in baked_object.modifiers if m.type == 'ARMATURE'), None)
+                if armature_modifier is None:
+                    print(f'adding forced armature modifier to {obj.name}')
+                    bpy.ops.object.modifier_add(type='ARMATURE')
+                    armature_modifier = next((m for m in baked_object.modifiers if m.type == 'ARMATURE'), None)
+                print(f'applying forced armature {force_armatures[obj]} to {obj.name}')
+                armature_modifier.object = force_armatures[obj]
 
             for modifier in baked_object.modifiers:
                 if modifier.type == 'MASK':
