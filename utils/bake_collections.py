@@ -2,16 +2,7 @@ import os
 import bpy
 import mathutils
 
-from . import deselect_all, set_selection, merge_armatures, purge_all
-
-
-def apply_modifiers(obj, modifiers=None):
-    set_selection([obj])
-    bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
-    modifiers = modifiers if modifiers is not None else [m.name for m in obj.modifiers if m.type != 'ARMATURE']
-    for modifier in modifiers:
-        bpy.ops.object.modifier_apply(modifier=modifier)
-
+from . import deselect_all, set_selection, merge_armatures, purge_all, get_tags, get_tag, has_tag
 
 def cats_join(objects):
     print(f'joining meshes: {objects}')
@@ -19,25 +10,13 @@ def cats_join(objects):
     bpy.ops.cats_manual.join_meshes_selected()
     return bpy.context.active_object
 
-
-def collect_objects(target, collected, visited=set()):
-    visited.add(target.name)
-    for obj in target.objects:
-        if obj.type == 'EMPTY' and obj.name.startswith('import='):
-            import_name = obj.name.split('=', 1)[1]
-            #print('processing import ' + import_name)
-            if import_name not in visited and import_name in bpy.data.collections:
-                collect_objects(bpy.data.collections[import_name], collected, visited)
-        else:
-            collected.add(obj)
-    return collected
-
-
-def bake_collection(collection, export_directory):
+def bake_collection(collection: bpy.types.Collection, export_directory: str):
     deselect_all()
     file = collection.name
     filepath = os.path.join(export_directory, file) + ".fbx"
-    name = file.split('/')[-1]
+    file_name = file.split('/')[-1]
+
+    # create empty baked collection
     if file + ' baked' in collection.children:
         baked_collection = collection.children[file + ' baked']
     else:
@@ -50,19 +29,21 @@ def bake_collection(collection, export_directory):
         baked_collection.objects.unlink(obj)
     purge_all()
 
+    # find the fbx scale from tags
     fbx_scale = None
     for obj in collection.objects:
-        if obj.type == 'EMPTY' and obj.name == 'fbx.unit=meter':
+        if obj.type == 'EMPTY' and get_tag(obj, 'fbx.unit') == 'meter':
             fbx_scale = 'FBX_SCALE_UNITS'
-        if obj.type == 'EMPTY' and obj.name == 'fbx.unit=cm':
+        if obj.type == 'EMPTY' and get_tag(obj, 'fbx.unit') == 'cm':
             fbx_scale = 'FBX_SCALE_NONE'
 
+    # add the fbx scale if missing
     if fbx_scale is None:
         if os.path.exists(filepath):
-            marker_name = 'fbx.unit=cm'
+            marker_name = '[fbx.unit=cm]'
             fbx_scale = 'FBX_SCALE_NONE'
         else:
-            marker_name = 'fbx.unit=meter'
+            marker_name = '[fbx.unit=meter]'
             fbx_scale = 'FBX_SCALE_UNITS'
         if marker_name not in bpy.data.objects:
             bpy.ops.object.add(type='EMPTY')
@@ -72,22 +53,22 @@ def bake_collection(collection, export_directory):
         collection.objects.link(bpy.data.objects[marker_name])
 
     floor_z = 0
-    meshes = {}
-    armature_modifiers = []
-    armatures = {}
+    meshes: dict[str, list[bpy.types.Object]] = {}
     renamed = {}
     force_armatures = {}
-    input_objects = []
+    input_objects: list[bpy.types.Object] = []
     input_objects += list(collection.objects)
+
+    # accumulate objects
     for child in collection.children:
         if not child.name.endswith(' baked'):
             input_objects += list(child.objects)
-            if 'mesh=' in child.name:
-                rename = child.name.split('mesh=')[-1]
+            if has_tag(child, 'mesh'):
+                rename = get_tag(child, 'mesh')
                 for obj in child.objects:
                     renamed[obj] = rename
-            if 'force_armature=' in child.name:
-                armature_name = child.name.split('force_armature=')[-1]
+            if has_tag(child, 'force_armature'):
+                armature_name = get_tag(child, 'force_armature')
                 if armature_name in bpy.data.objects:
                     for obj in child.objects:
                         force_armatures[obj] = bpy.data.objects[armature_name]
@@ -98,10 +79,12 @@ def bake_collection(collection, export_directory):
     #print('all objects:')
     #print('\n'.join(obj.name for obj in input_objects))
 
-    masks = set(obj.name.split('=', 1)[1] for obj in input_objects if obj.name.startswith('mask='))
+    masks = set(get_tag(obj, 'mask') for obj in input_objects if has_tag(obj, 'mask'))
 
+    armatures = {}
+    # duplicate/process objects, potentially scan for floor tags separately and iterate only meshes
     for obj in input_objects:
-        if obj.type == 'EMPTY' and obj.name.startswith('floor.'):
+        if obj.type == 'EMPTY' and has_tag(obj, 'floor'):
             floor_z = obj.location.z
         if obj.type == 'MESH':
             baked_object = obj.copy()
@@ -109,10 +92,10 @@ def bake_collection(collection, export_directory):
             baked_collection.objects.link(baked_object)
             if obj in renamed:
                 submesh = renamed[obj]
-            elif 'mesh=' in obj.name:
-                submesh = obj.name.split('mesh=')[-1]
+            elif has_tag(obj, 'mesh'):
+                submesh = get_tag(obj, 'mesh')
             else:
-                submesh = name
+                submesh = file_name
             if submesh not in meshes:
                 meshes[submesh] = []
             meshes[submesh].append(baked_object)
@@ -149,16 +132,15 @@ def bake_collection(collection, export_directory):
                         armatures[modifier.object.name] = armature
                         print(f'cloned armature {modifier.object.name} -> {armature.name}')
                     modifier.object = armature
-                    armature_modifiers.append(modifier)
                 else:
                     bpy.ops.object.modifier_apply(modifier=modifier.name)
     armatures = sorted(armatures.values(), key=lambda obj: obj.location.z)
 
-    def get_armature_priority(obj):
-        if 'merge_priority=' not in obj.name:
+    def get_armature_priority(obj: bpy.types.Object):
+        if not has_tag(obj, 'merge_priority'):
             return 0
         try:
-            return float(obj.name.split('merge_priority=')[-1])
+            return float(get_tag(obj, 'merge_priority'))
         except e:
             return 0
 
@@ -179,7 +161,7 @@ def bake_collection(collection, export_directory):
         synthetic_armature = bpy.context.active_object
         synthetic_armature.users_collection[0].objects.unlink(synthetic_armature)
         baked_collection.objects.link(synthetic_armature)
-        synthetic_armature.data.bones[0].name = name
+        synthetic_armature.data.bones[0].name = file_name
         main_armature = synthetic_armature
     main_armature = bpy.data.objects[main_armature.name]
     set_selection([main_armature] + [m for l in meshes.values() for m in l])

@@ -4,7 +4,7 @@ import bpy
 
 class ExportCollectionsPanel(bpy.types.Panel):
     bl_idname = 'VIEW3D_PT_code_utils__export_collections'
-    bl_category = "Code's Utils"
+    bl_category = "Shimmer"
     bl_label = "Export Collections"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -29,7 +29,7 @@ class ExportCollectionsPanel(bpy.types.Panel):
 
 class OtherPanel(bpy.types.Panel):
     bl_idname = 'VIEW3D_PT_code_utils__other'
-    bl_category = "Code's Utils"
+    bl_category = "Shimmer"
     bl_label = "Other"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'

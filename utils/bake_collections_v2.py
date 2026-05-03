@@ -1,0 +1,334 @@
+import os
+import logging
+from itertools import groupby
+from typing import Literal
+
+import bpy
+import mathutils
+from dataclasses import dataclass
+
+from bpy.types import Collection, Object, ArmatureModifier
+
+from . import deselect_all, set_selection, merge_armatures, purge_all, get_tags, get_tag, has_tag, \
+    format_tags, set_active_object
+
+logger = logging.getLogger('shimmer.bake_collections_v2')
+FbxScaleType = Literal["FBX_SCALE_NONE", "FBX_SCALE_UNITS", "FBX_SCALE_CUSTOM", "FBX_SCALE_ALL"]
+FBX_SCALE_UNITS: FbxScaleType = "FBX_SCALE_UNITS"
+FBX_SCALE_NONE: FbxScaleType = "FBX_SCALE_NONE"
+BAKED_SUFFIX = ' baked'
+
+
+@dataclass
+class BuildMetadata:
+    fbx_scale: FbxScaleType
+    floor_z: float
+    masks: list[str]
+
+
+@dataclass
+class MeshInfo:
+    original_object: Object
+    submesh: str
+    armature: Object | None
+    baked_object: Object | None
+
+
+class ArmatureCloneSet:
+    baked_collection: Collection
+    armatures: dict[str, Object]
+
+    def __init__(self, baked_collection: Collection) -> None:
+        self.baked_collection = baked_collection
+        self.armatures = {}
+
+    def get_armature_clone(self, existing_armature: Object) -> Object:
+        if existing_armature.name in self.armatures:
+            return self.armatures[existing_armature.name]
+        logger.debug(f"Cloning armature {existing_armature.name}")
+        cloned_armature = existing_armature.copy()
+        cloned_armature.data = cloned_armature.data.copy()
+        self.baked_collection.objects.link(cloned_armature)
+        self.armatures[existing_armature.name] = cloned_armature
+        logger.debug(f'Cloned armature {existing_armature.name} -> {cloned_armature.name}')
+        return cloned_armature
+
+    def armature_merge_set(self) -> list[Object]:
+        def parse_priority(obj: Object):
+            if not has_tag(obj, 'merge_priority'):
+                return 0
+            try:
+                return float(get_tag(obj, 'merge_priority'))
+            except ValueError:
+                return 0
+
+        return sorted(self.armatures.values(), key=lambda obj: (-parse_priority(obj), obj.location.z))
+
+
+def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetadata:
+    logger.info("Collecting build metadata")
+    # find the fbx scale from tags
+    fbx_scale: FbxScaleType | None = None
+    for obj in collection.objects:
+        if obj.type == 'EMPTY' and get_tag(obj, 'fbx.unit') == 'meter':
+            logger.debug("  Found meter tagged object")
+            fbx_scale = FBX_SCALE_UNITS
+        if obj.type == 'EMPTY' and get_tag(obj, 'fbx.unit') == 'cm':
+            logger.debug("  Found centimeter tagged object")
+            fbx_scale = FBX_SCALE_NONE
+
+    # add the fbx scale if missing
+    if fbx_scale is None:
+        logger.debug("  No scale tagged object, adding one")
+        if os.path.exists(filepath):
+            logger.debug("    Output file exists, using centimeter tag")
+            marker_name = '[fbx.unit=cm]'
+            fbx_scale = FBX_SCALE_NONE
+        else:
+            logger.debug("    Output file does not exist, using meter tag")
+            marker_name = '[fbx.unit=meter]'
+            fbx_scale = FBX_SCALE_UNITS
+        if marker_name not in bpy.data.objects:
+            logger.debug("    Existing marker object not found, creating a new one")
+            bpy.ops.object.add(type='EMPTY')
+            new_marker = bpy.context.active_object
+            new_marker.name = marker_name
+            new_marker.users_collection[0].objects.unlink(new_marker)
+        collection.objects.link(bpy.data.objects[marker_name])
+
+    masks: list[str] = list(set(get_tag(obj, 'mask') for obj in collection.all_objects) - {None})
+    logger.debug(f"  Found masks: {', '.join(masks)}")
+    floor_z = min((obj.location.z for obj in collection.all_objects if has_tag(obj, 'floor')), default=0.0)
+    logger.debug(f"  Found floor Z: {floor_z}")
+    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks)
+
+
+def collect_mesh_info(obj: Object, default_mesh_name: str, tags: dict[str, str]) -> MeshInfo:
+    logger.debug(f"Collecting mesh info for {obj.name} with tags {format_tags(tags)}")
+
+    submesh: str = tags.get("mesh") or default_mesh_name
+    armature_modifier: ArmatureModifier | None = next((m for m in obj.modifiers if m.type == 'ARMATURE'), None)
+    armature: Object | None = armature_modifier.object if armature_modifier else None
+
+    force_armature = tags.get("force_armature")
+    if force_armature:
+        if force_armature in bpy.data.objects:
+            logger.debug(f"  Using forced armature {force_armature}")
+            armature = bpy.data.objects[force_armature]
+        else:
+            logger.error(f"  Forced armature {force_armature} does not exist")
+            armature = None
+
+    logger.debug(f"  Mesh info for {obj.name}: submesh={submesh}, armature={armature.name if armature else 'None'}")
+    return MeshInfo(original_object=obj, submesh=submesh, armature=armature, baked_object=None)
+
+
+def collect_meshes(collection: Collection, default_mesh_name: str, inherited_tags: dict[str, str] | None = None) -> \
+        list[MeshInfo]:
+    if collection.name.endswith(BAKED_SUFFIX):
+        logger.debug(f"Ignoring baked collection {collection.name}")
+        return []
+    override_tags = get_tags(collection) | (inherited_tags or {})
+    logger.debug(f"Collecting meshes from {collection.name} (inherited tags: {inherited_tags}, "
+                 f"override tags: {override_tags})")
+    meshes = [
+        collect_mesh_info(obj, default_mesh_name, get_tags(obj) | override_tags)
+        for obj in collection.objects
+        if obj.type == 'MESH'
+    ]
+    for child in collection.children:
+        meshes += collect_meshes(child, default_mesh_name, override_tags)
+    return sorted(meshes, key=lambda info: info.original_object.name)
+
+
+def bake_collection(collection: Collection, export_directory: str) -> None:
+    logger.info(f"Baking collection {collection.name}")
+    deselect_all()
+    purge_all()
+
+    filepath = os.path.join(export_directory, collection.name) + ".fbx"
+    file_name = collection.name.split('/')[-1]
+    baked_collection = create_baked_collection(collection)
+    build_metadata = collect_build_metadata(collection, filepath)
+    meshes = collect_meshes(collection, file_name)
+    armatures = list(set(mesh.armature for mesh in meshes))
+    logger.info(f"Found {len(meshes)} meshes with {len(armatures)} armatures")
+
+    for mesh in meshes:
+        clone_mesh(build_metadata, baked_collection, mesh)
+
+    cloned_armatures = [clone_armature(obj, baked_collection) for obj in armatures]
+    merged_armature = join_armatures(cloned_armatures, baked_collection)
+
+
+    merged_meshes = merge_meshes(meshes, merged_armature)
+    apply_armature_pose(merged_armature)
+
+    set_selection([merged_armature])
+    merged_armature.location.z -= build_metadata.floor_z
+    bpy.ops.object.transform_apply(location=True)
+
+    if len(armatures) > 0:
+        export_objects = [merged_armature] + merged_meshes
+    else:
+        export_objects = merged_meshes
+    export_mesh(export_objects, build_metadata, filepath)
+    cleanup_baked_collection(collection, baked_collection)
+
+
+def create_baked_collection(collection: Collection) -> Collection:
+    name = collection.name + BAKED_SUFFIX
+    logger.debug(f"Creating baked collection for {collection.name} (named {name})")
+    if name in collection.children:
+        baked_collection = collection.children[name]
+        logger.debug(f"  Collection {name} already exists, unlinking all objects")
+        for obj in list(baked_collection.objects):
+            baked_collection.objects.unlink(obj)
+        purge_all()
+    else:
+        logger.debug(f"  Creating new baked collection")
+        bpy.ops.collection.create(name=name)
+        baked_collection = bpy.data.collections[name]
+        baked_collection.use_fake_user = False
+        collection.children.link(baked_collection)
+
+    return baked_collection
+
+
+def cleanup_baked_collection(collection: Collection, baked_collection: Collection) -> None:
+    collection.children.unlink(baked_collection)
+    purge_all()
+
+
+def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info: MeshInfo) -> None:
+    baked_object = info.original_object.copy()
+    baked_object.data = baked_object.data.copy()
+    baked_collection.objects.link(baked_object)
+
+    info.baked_object = baked_object
+
+    set_selection([baked_object])
+    bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
+    logger.info(f'Cloned object {info.original_object.name} -> {baked_object.name}')
+
+    for modifier in baked_object.modifiers:
+        if modifier.type == 'MASK' or modifier.type == 'ARMATURE':
+            logger.debug(f'  Cloned object {info.original_object.name} -> {baked_object.name}')
+            bpy.ops.object.modifier_remove(modifier=modifier.name)
+
+    for mask in build_metadata.masks:
+        if mask in baked_object.vertex_groups:
+            bpy.ops.object.modifier_add(type='MASK')
+            baked_object.modifiers[-1].invert_vertex_group = True
+            baked_object.modifiers[-1].vertex_group = mask
+
+    for modifier in baked_object.modifiers:
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+
+
+def clone_armature(obj: Object, baked_collection: Collection) -> Object:
+    cloned_armature = obj.copy()
+    cloned_armature.data = cloned_armature.data.copy()
+    baked_collection.objects.link(cloned_armature)
+    logger.debug(f'Cloned armature {obj.name} -> {cloned_armature.name}')
+    return cloned_armature
+
+
+def join_armatures(armatures: list[Object], baked_collection: Collection) -> Object:
+    logger.debug(f'Joining {len(armatures)} armatures')
+
+    def parse_priority(obj: Object):
+        if not has_tag(obj, 'merge_priority'):
+            return 0
+        try:
+            return float(get_tag(obj, 'merge_priority'))
+        except ValueError:
+            return 0
+
+    sorted_armatures = sorted(armatures, key=lambda obj: (-parse_priority(obj), obj.location.z))
+    logger.debug(f"  Sorted armatures: [{', '.join(obj.name for obj in sorted_armatures)}]")
+
+    if len(sorted_armatures) > 1:
+        logger.debug(f'  Multiple armatures, merging into first armature')
+        main_armature = sorted_armatures[0]
+        merge_armatures(main_armature, sorted_armatures[1:])
+        return bpy.data.objects[main_armature.name]  # re-fetch after the merge
+    elif len(sorted_armatures) == 1:
+        logger.debug(f'  Single armature, no merge necessary')
+        return sorted_armatures[0]
+    else:
+        # this is needed for CATS merge
+        logger.debug(f'  No armatures, generating a synthetic armature')
+        bpy.ops.object.armature_add(radius=0.1, align='WORLD', location=(0, 0, 0))
+        synthetic_armature = bpy.context.active_object
+        synthetic_armature.users_collection[0].objects.unlink(synthetic_armature)
+        baked_collection.objects.link(synthetic_armature)
+        synthetic_armature.data.bones[0].name = 'Synthetic'
+        return synthetic_armature
+
+
+def merge_meshes(all_meshes: list[MeshInfo], merged_armature: Object) -> list[Object]:
+    set_selection([merged_armature] + [m.baked_object for m in all_meshes])
+    bpy.ops.object.parent_set(type='OBJECT')
+    grouped_meshes: dict[str, list[MeshInfo]] = {
+        submesh: list(meshes)
+        for submesh, meshes in groupby(all_meshes, key=lambda info: info.submesh)
+    }
+    logger.info(f"Merging meshes: submeshes={', '.join(grouped_meshes.keys())}")
+
+    merged_meshes: list[Object] = []
+    for submesh, meshes in grouped_meshes.items():
+        logger.debug(f'  Merging {len(meshes)} meshes into {submesh}')
+
+        if len(meshes) > 1:
+            set_selection([m.baked_object for m in meshes])
+            bpy.ops.object.join()
+            merged_mesh = bpy.context.active_object
+        else:
+            merged_mesh = meshes[0].baked_object
+        merged_mesh.name = submesh
+        merged_meshes.append(merged_mesh)
+
+        if any(mesh.armature for mesh in meshes):
+            set_active_object(merged_mesh)
+            bpy.ops.object.modifier_add(type='ARMATURE')
+            merged_mesh.modifiers[-1].object = merged_armature
+        else:
+            center = sum([m.original_object.location for m in meshes], start=mathutils.Vector((0, 0, 0))) / len(meshes)
+            set_selection([merged_mesh])
+            bpy.context.scene.cursor.location = center
+            bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
+    return merged_meshes
+
+
+def apply_armature_pose(merged_armature: Object) -> None:
+    set_selection([merged_armature])
+    merged_armature.animation_data_clear()
+    bpy.ops.object.mode_set(mode='POSE', toggle=False)
+    bpy.context.scene.armature = merged_armature.name  # cats uses this because... reasons
+    try:
+        bpy.ops.cats_manual.pose_to_rest()
+    except RuntimeError as e:
+        if 'bpy.ops.object.hide_view_clear.poll' not in str(e):
+            raise e
+    for pose_bone in merged_armature.pose.bones:
+        for constraint in pose_bone.constraints:
+            pose_bone.constraints.remove(constraint)
+    bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
+    if 'Armature' in bpy.data.objects:
+        bpy.data.objects['Armature'].name = '_Armature'
+    merged_armature.name = 'Armature'
+
+
+def export_mesh(objects: list[Object], build_metadata: BuildMetadata, filepath: str) -> None:
+    set_selection(objects)
+
+    filedir = os.path.dirname(filepath)
+    os.makedirs(filedir, exist_ok=True)
+
+    bpy.ops.export_scene.fbx(
+        filepath=filepath,
+        check_existing=False,
+        use_selection=True,
+        apply_scale_options=build_metadata.fbx_scale,
+    )

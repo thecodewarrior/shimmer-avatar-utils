@@ -1,6 +1,6 @@
 import bpy
 
-from ..utils.bake_collections import bake_collection
+from ..utils.bake_collections_v2 import bake_collection
 
 
 class ExportCollectionsOperator(bpy.types.Operator):
@@ -28,5 +28,5 @@ class ExportCollectionsOperator(bpy.types.Operator):
                 continue
             root_collection.children[collection.name].hide_viewport = False
             bake_collection(collection, export_directory)
-            root_collection.children[collection.name].hide_viewport = True
+            # root_collection.children[collection.name].hide_viewport = True
         return {'FINISHED'}

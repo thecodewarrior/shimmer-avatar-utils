@@ -7,16 +7,6 @@ from .operators.RemoveEmptyGroups import RemoveEmptyGroupsOperator
 from .scene_data import BoneMappingItem, CodeUtilsData
 from .ui.UtilsPanel import ExportDirectoryFileSelector, ExportCollectionsPanel, OtherPanel
 
-bl_info = {
-    "name": "Code's Utils",
-    "author": "thecodewarrior",
-    "description": "",
-    "blender": (3, 2, 0),
-    "location": "View3D",
-    "warning": "",
-    "category": "Generic"
-}
-
 classes = [
     ExportCollectionsPanel,
     ExportDirectoryFileSelector,
@@ -45,6 +35,3 @@ def unregister():
         unregister_class(cls)
     del bpy.types.Scene.code_utils_data
 
-
-if __name__ == "__main__":
-    register()
