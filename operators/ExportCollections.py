@@ -26,7 +26,8 @@ class ExportCollectionsOperator(bpy.types.Operator):
         for collection in bpy.data.collections[export_collection_name].children:
             if self.export_collection != "" and collection.name != self.export_collection:
                 continue
+            was_hidden = root_collection.children[collection.name].hide_viewport
             root_collection.children[collection.name].hide_viewport = False
             bake_collection(collection, export_directory)
-            # root_collection.children[collection.name].hide_viewport = True
+            root_collection.children[collection.name].hide_viewport = was_hidden
         return {'FINISHED'}
