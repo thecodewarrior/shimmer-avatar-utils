@@ -138,7 +138,7 @@ def collect_meshes(collection: Collection, default_mesh_name: str, inherited_tag
     ]
     for child in collection.children:
         meshes += collect_meshes(child, default_mesh_name, override_tags)
-    return sorted(meshes, key=lambda info: info.original_object.name)
+    return sorted(meshes, key=lambda info: (info.submesh, info.original_object.name))
 
 
 def bake_collection(collection: Collection, export_directory: str) -> None:
@@ -151,7 +151,7 @@ def bake_collection(collection: Collection, export_directory: str) -> None:
     baked_collection = create_baked_collection(collection)
     build_metadata = collect_build_metadata(collection, filepath)
     meshes = collect_meshes(collection, file_name)
-    armatures = list(set(mesh.armature for mesh in meshes))
+    armatures = list(set(mesh.armature for mesh in meshes if mesh.armature))
     logger.info(f"Found {len(meshes)} meshes with {len(armatures)} armatures")
 
     for mesh in meshes:
