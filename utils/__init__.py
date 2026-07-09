@@ -81,22 +81,15 @@ def merge_armatures(destination: Object, sources: Sequence[Object]):
 
 
 def merge_single_armature(destination, source):
-    bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
-    deselect_all()
-    select_objects([destination, source])
-    bpy.ops.object.transform_apply(rotation=True, scale=True)
-    bpy.context.view_layer.objects.active = destination
-
-    bpy.ops.object.mode_set(mode='EDIT', toggle=False)
-    bone_rolls = {edit_bone.name: edit_bone.roll for edit_bone in
-                  list(source.data.edit_bones) + list(destination.data.edit_bones)}
-    logger.info(f"bone roll count: {len(bone_rolls)}")
-
     for bone in source.data.bones:
         if bone.name in destination.data.bones:
             bone.name = bone.name + '##join'
 
     bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
+    deselect_all()
+    select_objects([destination, source])
+    bpy.ops.object.transform_apply(rotation=True, scale=True)
+    bpy.context.view_layer.objects.active = destination
     bpy.ops.object.join()
     bpy.ops.object.mode_set(mode='EDIT', toggle=False)
     for edit_bone in destination.data.edit_bones:
@@ -106,9 +99,6 @@ def merge_single_armature(destination, source):
             edit_bone.parent = destination.data.edit_bones[new_parent_name]
         edit_bone.select = edit_bone.name.endswith('##join')
     bpy.ops.armature.delete()
-    for edit_bone in destination.data.edit_bones:
-        if edit_bone.name in bone_rolls:
-            edit_bone.roll = bone_rolls[edit_bone.name]
     bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
 
 
