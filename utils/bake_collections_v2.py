@@ -24,6 +24,7 @@ class BuildMetadata:
     fbx_scale: FbxScaleType
     floor_z: float
     masks: list[str]
+    deletes: list[str]
 
 
 @dataclass
@@ -98,9 +99,11 @@ def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetada
 
     masks: list[str] = list(set(get_tag(obj, 'mask') for obj in collection.all_objects) - {None})
     logger.debug(f"  Found masks: {', '.join(masks)}")
+    deletes: list[str] = list(set(get_tag(obj, 'delete') for obj in collection.all_objects) - {None})
+    logger.debug(f"  Found deletes: {', '.join(deletes)}")
     floor_z = min((obj.location.z for obj in collection.all_objects if has_tag(obj, 'floor')), default=0.0)
     logger.debug(f"  Found floor Z: {floor_z}")
-    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks)
+    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes)
 
 
 def collect_mesh_info(obj: Object, default_mesh_name: str, tags: dict[str, str]) -> MeshInfo:
@@ -141,7 +144,7 @@ def collect_meshes(collection: Collection, default_mesh_name: str, inherited_tag
     return sorted(meshes, key=lambda info: (info.submesh, info.original_object.name))
 
 
-def bake_collection(collection: Collection, export_directory: str) -> None:
+def bake_collection(collection: Collection, export_directory: str, debug_halt: str) -> None:
     logger.info(f"Baking collection {collection.name}")
     deselect_all()
     purge_all()
@@ -158,10 +161,17 @@ def bake_collection(collection: Collection, export_directory: str) -> None:
         clone_mesh(build_metadata, baked_collection, mesh)
 
     cloned_armatures = [clone_armature(obj, baked_collection) for obj in armatures]
+
+    if debug_halt == 'AFTER_CLONE':
+        return
+
     merged_armature = join_armatures(cloned_armatures, baked_collection)
 
-
     merged_meshes = merge_meshes(meshes, merged_armature)
+
+    if debug_halt == 'AFTER_MERGE':
+        return
+
     apply_armature_pose(merged_armature)
 
     set_selection([merged_armature])
@@ -172,6 +182,8 @@ def bake_collection(collection: Collection, export_directory: str) -> None:
         export_objects = [merged_armature] + merged_meshes
     else:
         export_objects = merged_meshes
+    if debug_halt == 'BEFORE_EXPORT':
+        return
     export_mesh(export_objects, build_metadata, filepath)
     cleanup_baked_collection(collection, baked_collection)
 
@@ -221,6 +233,17 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
             bpy.ops.object.modifier_add(type='MASK')
             baked_object.modifiers[-1].invert_vertex_group = True
             baked_object.modifiers[-1].vertex_group = mask
+
+    delete_groups = [delete for delete in build_metadata.deletes if delete in baked_object.vertex_groups]
+    if len(delete_groups) > 0:
+        bpy.ops.object.mode_set(mode='EDIT', toggle=False)
+        bpy.ops.mesh.select_all(action='DESELECT')
+        bpy.ops.mesh.select_mode(type='FACE')
+        for delete in delete_groups:
+            baked_object.vertex_groups.active = baked_object.vertex_groups[delete]
+            bpy.ops.object.vertex_group_select()
+            bpy.ops.mesh.delete(type='FACE')
+        bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
 
     for modifier in baked_object.modifiers:
         bpy.ops.object.modifier_apply(modifier=modifier.name)

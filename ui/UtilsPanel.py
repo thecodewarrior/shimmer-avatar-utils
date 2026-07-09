@@ -1,6 +1,8 @@
 import os
 import bpy
 
+from ..utils.scene_data import get_shimmer_data
+
 
 class ExportCollectionsPanel(bpy.types.Panel):
     bl_idname = 'VIEW3D_PT_code_utils__export_collections'
@@ -15,10 +17,12 @@ class ExportCollectionsPanel(bpy.types.Panel):
 
         col = layout.column()
         row = col.row(align=True)
-        row.prop(scn.code_utils_data, 'export_directory', text='Directory')
+        row.prop(get_shimmer_data(scn), 'export_directory', text='Directory')
         row.operator("code_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
         row = col.row(align=True)
-        row.prop(scn.code_utils_data, 'export_collection_name', text='Collection')
+        row.prop(get_shimmer_data(scn), 'export_collection_name', text='Collection')
+        row = col.row(align=True)
+        row.prop(get_shimmer_data(scn), 'debug_halt', text='Debug Halt')
         root_name = scn.code_utils_data.export_collection_name
         if root_name and bpy.data.collections[root_name]:
             for collection in bpy.data.collections[root_name].children:
