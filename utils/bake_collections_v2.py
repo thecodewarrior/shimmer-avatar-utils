@@ -222,10 +222,8 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
     set_selection([baked_object])
     bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
     logger.info(f'Cloned object {info.original_object.name} -> {baked_object.name}')
-    uv_maps: bpy.types.UVLoopLayers = list(baked_object.data.uv_layers)
-    if len(uv_maps) == 1:
-        uv_maps[0].name = "UVMap"
-
+    for index, uvmap in enumerate(baked_object.data.uv_layers):
+        uvmap.name = f"UV{index}"
 
     for modifier in baked_object.modifiers:
         if modifier.type == 'MASK' or modifier.type == 'ARMATURE':
