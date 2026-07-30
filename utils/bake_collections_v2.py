@@ -330,9 +330,11 @@ def apply_armature_pose(merged_armature: Object) -> None:
     set_selection([merged_armature])
     merged_armature.animation_data_clear()
     bpy.ops.object.mode_set(mode='POSE', toggle=False)
-    bpy.context.scene.armature = merged_armature.name  # cats uses this because... reasons
     try:
+        bpy.context.scene.armature = merged_armature.name  # cats uses this because... reasons
         bpy.ops.cats_manual.pose_to_rest()
+    except AttributeError:
+        pass # ignore when cats is not present
     except RuntimeError as e:
         if 'bpy.ops.object.hide_view_clear.poll' not in str(e):
             raise e
