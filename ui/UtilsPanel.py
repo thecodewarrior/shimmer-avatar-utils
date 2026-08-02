@@ -19,16 +19,16 @@ class ExportCollectionsPanel(bpy.types.Panel):
         row = col.row(align=True)
         row.prop(get_shimmer_data(scn), 'export_directory', text='Directory')
         row.operator("code_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
-        row = col.row(align=True)
-        row.prop(get_shimmer_data(scn), 'export_collection_name', text='Collection')
-        row = col.row(align=True)
-        row.prop(get_shimmer_data(scn), 'debug_halt', text='Debug Halt')
-        root_name = scn.code_utils_data.export_collection_name
+        col.prop(get_shimmer_data(scn), 'export_collection_name', text='Collection')
+        col.prop(get_shimmer_data(scn), 'debug_halt', text='Debug Halt')
+        root_name = get_shimmer_data(scn).export_collection_name
         if root_name and bpy.data.collections[root_name]:
             for collection in bpy.data.collections[root_name].children:
-                col.operator('code_utils.export_collections', icon="EXPORT",
-                             text=collection.name).export_collection = collection.name
-        col.operator('code_utils.export_collections', icon="EXPORT", text='Export All').export_collection = ""
+                col.operator(
+                    'code_utils.export_collections',
+                    icon="EXPORT",
+                    text=collection.name
+                ).export_collection = collection.name
 
 
 class OtherPanel(bpy.types.Panel):
