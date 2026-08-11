@@ -36,5 +36,3 @@ class ShimmerData(bpy.types.PropertyGroup):
         type=BoneMappingItem,
     )
 
-def get_shimmer_data(scene: bpy.types.Scene) -> bpy.types.AnyType:
-    return scene.code_utils_data

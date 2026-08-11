@@ -1,7 +1,7 @@
 import os
 import bpy
 
-from ..utils.scene_data import get_shimmer_data
+from ..data import get_shimmer_scene_data
 
 
 class ExportCollectionsPanel(bpy.types.Panel):
@@ -17,11 +17,11 @@ class ExportCollectionsPanel(bpy.types.Panel):
 
         col = layout.column()
         row = col.row(align=True)
-        row.prop(get_shimmer_data(scn), 'export_directory', text='Directory')
+        row.prop(get_shimmer_scene_data(scn), 'export_directory', text='Directory')
         row.operator("code_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
-        col.prop(get_shimmer_data(scn), 'export_collection_name', text='Collection')
-        col.prop(get_shimmer_data(scn), 'debug_halt', text='Debug Halt')
-        root_name = get_shimmer_data(scn).export_collection_name
+        col.prop(get_shimmer_scene_data(scn), 'export_collection_name', text='Collection')
+        col.prop(get_shimmer_scene_data(scn), 'debug_halt', text='Debug Halt')
+        root_name = get_shimmer_scene_data(scn).export_collection_name
         if root_name and bpy.data.collections[root_name]:
             for collection in bpy.data.collections[root_name].children:
                 col.operator(

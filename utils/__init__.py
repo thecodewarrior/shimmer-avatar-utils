@@ -136,3 +136,7 @@ def get_tag(name_or_obj: str | bpy.types.ID, tag: str) -> str | None:
 
 def format_tags(tags: dict[str, str]) -> str:
     return ' '.join(f'[{name}={value}]' if value else f'[{name}]' for name, value in tags.items())
+
+
+def typed_prop(rna_type: None, real_type: T) -> T:
+    return rna_type

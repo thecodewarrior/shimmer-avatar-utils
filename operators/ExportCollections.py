@@ -1,6 +1,6 @@
 import bpy
 
-from ..utils.scene_data import get_shimmer_data
+from ..data import get_shimmer_scene_data
 from ..utils.bake_collections_v2 import bake_collection
 
 
@@ -14,15 +14,15 @@ class ExportCollectionsOperator(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         return (
-                get_shimmer_data(context.scene).export_directory
-                and get_shimmer_data(context.scene).export_collection_name
-                and context.view_layer.layer_collection.children[get_shimmer_data(context.scene).export_collection_name]
+                get_shimmer_scene_data(context.scene).export_directory
+                and get_shimmer_scene_data(context.scene).export_collection_name
+                and context.view_layer.layer_collection.children[get_shimmer_scene_data(context.scene).export_collection_name]
         )
 
     def execute(self, context):
-        export_directory = get_shimmer_data(context.scene).export_directory
-        export_collection_name = get_shimmer_data(context.scene).export_collection_name
-        debug_halt = get_shimmer_data(context.scene).debug_halt
+        export_directory = get_shimmer_scene_data(context.scene).export_directory
+        export_collection_name = get_shimmer_scene_data(context.scene).export_collection_name
+        debug_halt = get_shimmer_scene_data(context.scene).debug_halt
         root_collection = context.view_layer.layer_collection.children[export_collection_name]
         root_collection.hide_viewport = False
         for collection in bpy.data.collections[export_collection_name].children:
