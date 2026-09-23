@@ -31,7 +31,7 @@ class BuildMetadata:
 class MeshInfo:
     original_object: Object
     submesh: str
-    armature: Object | None
+    armatures: list[Object]
     baked_object: Object | None
 
 
@@ -110,20 +110,20 @@ def collect_mesh_info(obj: Object, default_mesh_name: str, tags: dict[str, str])
     logger.debug(f"Collecting mesh info for {obj.name} with tags {format_tags(tags)}")
 
     submesh: str = tags.get("mesh") or default_mesh_name
-    armature_modifier: ArmatureModifier | None = next((m for m in obj.modifiers if m.type == 'ARMATURE'), None)
-    armature: Object | None = armature_modifier.object if armature_modifier else None
+    armatures: list[Object] = [m.object for m in obj.modifiers if m.type == 'ARMATURE']
 
     force_armature = tags.get("force_armature")
     if force_armature:
         if force_armature in bpy.data.objects:
             logger.debug(f"  Using forced armature {force_armature}")
-            armature = bpy.data.objects[force_armature]
+            armatures = [bpy.data.objects[force_armature]]
         else:
             logger.error(f"  Forced armature {force_armature} does not exist")
-            armature = None
+            armatures = []
 
-    logger.debug(f"  Mesh info for {obj.name}: submesh={submesh}, armature={armature.name if armature else 'None'}")
-    return MeshInfo(original_object=obj, submesh=submesh, armature=armature, baked_object=None)
+    armature_strings = ', '.join(armature.name for armature in armatures)
+    logger.debug(f"  Mesh info for {obj.name}: submesh={submesh}, armatures=[{armature_strings}]")
+    return MeshInfo(original_object=obj, submesh=submesh, armatures=armatures, baked_object=None)
 
 
 def collect_meshes(collection: Collection, default_mesh_name: str, inherited_tags: dict[str, str] | None = None) -> \
@@ -154,7 +154,7 @@ def bake_collection(collection: Collection, export_directory: str, debug_halt: s
     baked_collection = create_baked_collection(collection)
     build_metadata = collect_build_metadata(collection, filepath)
     meshes = collect_meshes(collection, file_name)
-    armatures = list(set(mesh.armature for mesh in meshes if mesh.armature))
+    armatures = list(set(armature for mesh in meshes for armature in mesh.armatures))
     logger.info(f"Found {len(meshes)} meshes with {len(armatures)} armatures")
 
     for mesh in meshes:
@@ -314,7 +314,7 @@ def merge_meshes(all_meshes: list[MeshInfo], merged_armature: Object) -> list[Ob
         merged_mesh.name = submesh
         merged_meshes.append(merged_mesh)
 
-        if any(mesh.armature for mesh in meshes):
+        if any(armature for mesh in meshes for armature in mesh.armatures):
             set_active_object(merged_mesh)
             bpy.ops.object.modifier_add(type='ARMATURE')
             merged_mesh.modifiers[-1].object = merged_armature
