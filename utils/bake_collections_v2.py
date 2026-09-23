@@ -7,7 +7,7 @@ import bpy
 import mathutils
 from dataclasses import dataclass
 
-from bpy.types import Collection, Object, ArmatureModifier
+from bpy.types import Collection, Object, ArmatureModifier, Mesh
 
 from . import deselect_all, set_selection, merge_armatures, purge_all, get_tags, get_tag, has_tag, \
     format_tags, set_active_object
@@ -213,7 +213,7 @@ def cleanup_baked_collection(collection: Collection, baked_collection: Collectio
 
 
 def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info: MeshInfo) -> None:
-    baked_object = info.original_object.copy()
+    baked_object: Object = info.original_object.copy()
     baked_object.data = baked_object.data.copy()
     baked_collection.objects.link(baked_object)
 
@@ -222,8 +222,15 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
     set_selection([baked_object])
     bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
     logger.info(f'Cloned object {info.original_object.name} -> {baked_object.name}')
+
     for index, uvmap in enumerate(baked_object.data.uv_layers):
         uvmap.name = f"UV{index}"
+
+    if baked_object.data.shape_keys:
+        for shape_key in baked_object.data.shape_keys.key_blocks:
+            shape_key.value = 0
+
+    baked_object.active_shape_key_index = 0
 
     for modifier in baked_object.modifiers:
         if modifier.type == 'MASK' or modifier.type == 'ARMATURE':
