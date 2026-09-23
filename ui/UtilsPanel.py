@@ -43,9 +43,9 @@ class OtherPanel(bpy.types.Panel):
         scn = context.scene
 
         col = layout.column()
-        row = col.row(align=True)
-        row.operator('code_utils.remove_empty_groups', icon="GROUP_VERTEX", text='Remove Empty Groups')
-        row.operator('code_utils.create_bone_mesh', icon="BONE_DATA", text='Create Bone Mesh')
+        col.operator('code_utils.remove_empty_groups', icon="GROUP_VERTEX", text='Remove Empty Groups')
+        col.operator('code_utils.create_bone_mesh', icon="BONE_DATA", text='Create Bone Mesh')
+        col.operator('shimmer_utils.create_copy_constraints', icon="BONE_DATA", text='Create Copy Constraints')
 
 class ExportDirectoryFileSelector(bpy.types.Operator):
     bl_idname = "code_utils.export_directory_file_selector"
