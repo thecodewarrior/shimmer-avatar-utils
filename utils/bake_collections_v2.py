@@ -33,6 +33,7 @@ class MeshInfo:
     submesh: str
     armatures: list[Object]
     baked_object: Object | None
+    uv_tile: tuple[int, int]
 
 
 class ArmatureCloneSet:
@@ -106,6 +107,27 @@ def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetada
     return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes)
 
 
+def parse_uv_tile(tile_str: str | None) -> tuple[int, int]:
+    if tile_str is None:
+        return 0, 0
+    split_str = tile_str.split(',')
+    if len(split_str) != 2:
+        print(f"invalid UV tile string {tile_str}")
+        return 0, 0
+
+    try:
+        tile_u = int(split_str[0])
+        tile_v = int(split_str[1])
+        if tile_u < 0 or tile_v < 0 or tile_u > 3 or tile_v > 3:
+            print(f"invalid UV tiles {tile_u},{tile_v}. Tiles must be in the range [0,3]")
+            return 0, 0
+        else:
+            return tile_u, tile_v
+    except ValueError:
+        print(f"invalid tile UV tile string {tile_str}")
+        return 0, 0
+
+
 def collect_mesh_info(obj: Object, default_mesh_name: str, tags: dict[str, str]) -> MeshInfo:
     logger.debug(f"Collecting mesh info for {obj.name} with tags {format_tags(tags)}")
 
@@ -121,9 +143,10 @@ def collect_mesh_info(obj: Object, default_mesh_name: str, tags: dict[str, str])
             logger.error(f"  Forced armature {force_armature} does not exist")
             armatures = []
 
+    uv_tile = parse_uv_tile(tags.get("uv_tile"))
     armature_strings = ', '.join(armature.name for armature in armatures)
-    logger.debug(f"  Mesh info for {obj.name}: submesh={submesh}, armatures=[{armature_strings}]")
-    return MeshInfo(original_object=obj, submesh=submesh, armatures=armatures, baked_object=None)
+    logger.debug(f"  Mesh info for {obj.name}: submesh={submesh}, armatures=[{armature_strings}], uv_tile={uv_tile}")
+    return MeshInfo(original_object=obj, submesh=submesh, armatures=armatures, baked_object=None, uv_tile=uv_tile)
 
 
 def collect_meshes(collection: Collection, default_mesh_name: str, inherited_tags: dict[str, str] | None = None) -> \
@@ -215,6 +238,7 @@ def cleanup_baked_collection(collection: Collection, baked_collection: Collectio
 def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info: MeshInfo) -> None:
     baked_object: Object = info.original_object.copy()
     baked_object.data = baked_object.data.copy()
+    mesh_data: bpy.types.Mesh = baked_object.data
     baked_collection.objects.link(baked_object)
 
     info.baked_object = baked_object
@@ -223,11 +247,18 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
     bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
     logger.info(f'Cloned object {info.original_object.name} -> {baked_object.name}')
 
-    for index, uvmap in enumerate(baked_object.data.uv_layers):
+    for index, uvmap in enumerate(mesh_data.uv_layers):
         uvmap.name = f"UV{index}"
 
-    if baked_object.data.shape_keys:
-        for shape_key in baked_object.data.shape_keys.key_blocks:
+    if info.uv_tile != (0, 0):
+        logger.info(f'Applying uv tile offset {info.uv_tile} to mesh {baked_object.name}')
+        for uvmap in mesh_data.uv_layers:
+            for uv in uvmap.uv:
+                uv.vector.x = uv.vector.x + info.uv_tile[0]
+                uv.vector.y = uv.vector.y + info.uv_tile[1]
+
+    if mesh_data.shape_keys is not None:
+        for shape_key in mesh_data.shape_keys.key_blocks:
             shape_key.value = 0
 
     baked_object.active_shape_key_index = 0
