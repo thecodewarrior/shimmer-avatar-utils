@@ -16,5 +16,5 @@ class RemoveEmptyGroupsOperator(bpy.types.Operator):
         )
 
     def execute(self, context):
-        remove_empty_groups(context)
+        remove_empty_groups(context.object)
         return {'FINISHED'}
