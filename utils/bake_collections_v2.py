@@ -25,6 +25,7 @@ class BuildMetadata:
     floor_z: float
     masks: list[str]
     deletes: list[str]
+    keeps: list[str]
 
 
 @dataclass
@@ -34,6 +35,7 @@ class MeshInfo:
     armatures: list[Object]
     baked_object: Object | None
     uv_tile: tuple[int, int]
+    use_keep: bool
 
 
 class ArmatureCloneSet:
@@ -102,9 +104,11 @@ def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetada
     logger.debug(f"  Found masks: {', '.join(masks)}")
     deletes: list[str] = list(set(get_tag(obj, 'delete') for obj in collection.all_objects) - {None})
     logger.debug(f"  Found deletes: {', '.join(deletes)}")
+    keeps: list[str] = list(set(get_tag(obj, 'keep') for obj in collection.all_objects) - {None})
+    logger.debug(f"  Found keeps: {', '.join(keeps)}")
     floor_z = min((obj.location.z for obj in collection.all_objects if has_tag(obj, 'floor')), default=0.0)
     logger.debug(f"  Found floor Z: {floor_z}")
-    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes)
+    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes, keeps)
 
 
 def parse_uv_tile(tile_str: str | None) -> tuple[int, int]:
@@ -144,9 +148,10 @@ def collect_mesh_info(obj: Object, default_mesh_name: str, tags: dict[str, str])
             armatures = []
 
     uv_tile = parse_uv_tile(tags.get("uv_tile"))
+    use_keep = 'use_keep' in tags
     armature_strings = ', '.join(armature.name for armature in armatures)
-    logger.debug(f"  Mesh info for {obj.name}: submesh={submesh}, armatures=[{armature_strings}], uv_tile={uv_tile}")
-    return MeshInfo(original_object=obj, submesh=submesh, armatures=armatures, baked_object=None, uv_tile=uv_tile)
+    logger.debug(f"  Mesh info for {obj.name}: submesh={submesh}, armatures=[{armature_strings}], uv_tile={uv_tile}, use_keep={use_keep}")
+    return MeshInfo(original_object=obj, submesh=submesh, armatures=armatures, baked_object=None, uv_tile=uv_tile, use_keep=use_keep)
 
 
 def collect_meshes(collection: Collection, default_mesh_name: str, inherited_tags: dict[str, str] | None = None) -> \
@@ -283,6 +288,18 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
             baked_object.vertex_groups.active = baked_object.vertex_groups[delete]
             bpy.ops.object.vertex_group_select()
             bpy.ops.mesh.delete(type='FACE')
+        bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
+
+    keep_groups = [keep for keep in build_metadata.keeps if keep in baked_object.vertex_groups] if info.use_keep else []
+    if len(keep_groups) > 0:
+        bpy.ops.object.mode_set(mode='EDIT', toggle=False)
+        bpy.ops.mesh.select_all(action='DESELECT')
+        bpy.ops.mesh.select_mode(type='FACE')
+        for keep in keep_groups:
+            baked_object.vertex_groups.active = baked_object.vertex_groups[keep]
+            bpy.ops.object.vertex_group_select()
+        bpy.ops.mesh.select_all(action='INVERT')
+        bpy.ops.mesh.delete(type='FACE')
         bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
 
     for modifier in baked_object.modifiers:
