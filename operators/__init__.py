@@ -1,4 +1,6 @@
 from bpy.utils import register_class, unregister_class
+
+from .SplitArmatureWithParents import SplitArmatureWithParents
 from .CreateBoneMesh import CreateBoneMeshOperator
 from .CreateCopyConstraints import CreateCopyConstraintsOperator
 from .ExportCollections import ExportCollectionsOperator
@@ -10,7 +12,8 @@ classes = [
     CreateBoneMeshOperator,
     FixBonesOperator,
     RemoveEmptyGroupsOperator,
-    CreateCopyConstraintsOperator
+    CreateCopyConstraintsOperator,
+    SplitArmatureWithParents,
 ]
 
 def register_operators():

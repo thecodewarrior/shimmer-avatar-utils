@@ -1,1 +1,1 @@
-blender-python-stubs==4.5.8.2
+blender-python-stubs==5.2.1.1

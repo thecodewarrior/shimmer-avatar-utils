@@ -33,6 +33,15 @@ def select_objects(objects: Sequence[Object]):
         obj.hide_set(False)
         obj.select_set(True)
 
+def select_bone(armature: bpy.types.Armature, bone_name: str):
+    bone = armature.edit_bones[bone_name]
+    bone.select = True
+    bone.select_tail = True
+    if bone.parent is not None and bone.use_connect:
+        bone.parent.select_tail = True
+    else:
+        bone.select_head = True
+
 
 def set_selection(objects: Sequence[Object]):
     deselect_all()
