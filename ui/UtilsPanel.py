@@ -44,6 +44,7 @@ class OtherPanel(bpy.types.Panel):
 
         col = layout.column()
         col.operator('code_utils.remove_empty_groups', icon="GROUP_VERTEX", text='Remove Empty Groups')
+        col.operator('shimmer_utils.remove_empty_shapekeys', icon="SHAPEKEY_DATA", text='Remove Empty Shape Keys')
         col.operator('code_utils.create_bone_mesh', icon="BONE_DATA", text='Create Bone Mesh')
         col.operator('shimmer_utils.create_copy_constraints', icon="BONE_DATA", text='Create Copy Constraints')
         col.operator('shimmer_utils.split_armature_with_parents', icon="BONE_DATA", text='Split Armature with Parents')
