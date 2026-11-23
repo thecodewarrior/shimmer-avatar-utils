@@ -29,6 +29,10 @@ def remove_empty_groups(obj: bpy.types.Object):
             mirror_name = name[0:-2] + '_R'
         elif name.endswith('_R'):
             mirror_name = name[0:-2] + '_L'
+        elif name.endswith('.L'):
+            mirror_name = name[0:-2] + '.R'
+        elif name.endswith('.R'):
+            mirror_name = name[0:-2] + '.L'
         else:
             mirror_name = name
         if mirror_name in named:
