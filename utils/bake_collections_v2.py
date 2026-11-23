@@ -136,7 +136,7 @@ def collect_mesh_info(obj: Object, default_mesh_name: str, tags: dict[str, str])
     logger.debug(f"Collecting mesh info for {obj.name} with tags {format_tags(tags)}")
 
     submesh: str = tags.get("mesh") or default_mesh_name
-    armatures: list[Object] = [m.object for m in obj.modifiers if m.type == 'ARMATURE']
+    armatures: list[Object] = [m.object for m in obj.modifiers if m.type == 'ARMATURE' and m.object is not None]
 
     force_armature = tags.get("force_armature")
     if force_armature:
