@@ -1,9 +1,10 @@
 import os
 import logging
 from itertools import groupby
-from typing import Literal
+from typing import Literal, cast
 
 import bpy
+import bmesh
 import mathutils
 from dataclasses import dataclass
 
@@ -26,6 +27,7 @@ class BuildMetadata:
     masks: list[str]
     deletes: list[str]
     keeps: list[str]
+    uv_tiles: dict[str, tuple[int, int]]
 
 
 @dataclass
@@ -108,7 +110,19 @@ def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetada
     logger.debug(f"  Found keeps: {', '.join(keeps)}")
     floor_z = min((obj.location.z for obj in collection.all_objects if has_tag(obj, 'floor')), default=0.0)
     logger.debug(f"  Found floor Z: {floor_z}")
-    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes, keeps)
+
+    def parse_group_tile(value: str) -> tuple[str, tuple[int, int]]:
+        split_value = value.split(':')
+        group_name = split_value[0]
+        tile = parse_uv_tile(split_value[1]) if len(split_value) > 1 else (0, 0)
+        return group_name, tile
+    group_tiles: list[str] = list(set(get_tag(obj, 'group_tile') for obj in collection.all_objects) - {None})
+    parsed_tiles = [parse_group_tile(value) for value in group_tiles]
+    uv_tiles = {group_name: tile for group_name, tile in parsed_tiles}
+    for group_name, tile in uv_tiles.items():
+        logger.debug(f"  Found group tile: {group_name} -> {tile}")
+
+    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes, keeps, uv_tiles)
 
 
 def parse_uv_tile(tile_str: str | None) -> tuple[int, int]:
@@ -261,6 +275,29 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
             for uv in uvmap.uv:
                 uv.vector.x = uv.vector.x + info.uv_tile[0]
                 uv.vector.y = uv.vector.y + info.uv_tile[1]
+
+    tile_groups = {name: tile for name, tile in build_metadata.uv_tiles.items() if name in baked_object.vertex_groups}
+    if len(tile_groups) > 0:
+        bpy.ops.object.mode_set(mode='EDIT', toggle=False)
+        bpy.ops.mesh.select_all(action='DESELECT')
+        bpy.ops.mesh.select_mode(type='FACE')
+        for group_name, tile in tile_groups.items():
+            logger.info(f'Applying group uv tile offset {tile} to mesh {baked_object.name}, group {group_name}')
+            baked_object.vertex_groups.active = baked_object.vertex_groups[group_name]
+            bpy.ops.object.vertex_group_select()
+            bm = bmesh.from_edit_mesh(baked_object.data)
+            uv_layer = bm.loops.layers.uv[0]
+            for face in bm.faces:
+                face = cast(bmesh.types.BMFace, face)
+                if face.select:
+                    for loop_vert in face.loops:
+                        loop_uv = cast(bmesh.types.BMLoopUV, loop_vert[uv_layer])
+                        # subtract the global tile since we added that earlier
+                        loop_uv.uv.x = loop_uv.uv.x + tile[0] - info.uv_tile[0]
+                        loop_uv.uv.y = loop_uv.uv.y + tile[1] - info.uv_tile[1]
+            bmesh.update_edit_mesh(baked_object.data)
+            bm.free()
+        bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
 
     if mesh_data.shape_keys is not None:
         for shape_key in mesh_data.shape_keys.key_blocks:

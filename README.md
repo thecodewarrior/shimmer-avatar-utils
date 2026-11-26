@@ -18,7 +18,7 @@ full explanation todo
 - `[force_armature=object_name]` forces the object to use the specified armature (useful for setting an armature on an
   object without one, or reassigning the armature if needed)
 - `[use_keep]` deletes all vertex groups except for those specified using [`[keep]`](#marker-empties)
-- `[uv_tile=0,0]` offsets the object's UVs to the specified UV tile index. Useful for UV tile discard/dissolve in
+- `[uv_tile=0,0]` moves the object's UVs to the specified UV tile index. Useful for UV tile discard/dissolve in
   shaders
 
 ### Marker empties
@@ -27,6 +27,7 @@ full explanation todo
 - `[mask=vertex_group]` (global) creates a mask modifier with the given vertex group (prefer delete over this as this
   doesn't work with blendshapes)
 - `[delete=vertex_group]` (global) opens up the meshes in edit mode, selects the given vertex group, and deletes faces
+- `[group_tile=vertex_group:0,0]` (global) offsets faces with the given vertex group onto the given UV tile
 - `[keep=vertex_group]` (global) inverse of `[delete]`, keeps only the specified vertex groups in objects marked with
   [`[use_keep]`](#meshes-inherited)
 - `[floor]` an empty that will offset the entire model so the empty is at y=0, useful for fixing the floor height
@@ -36,6 +37,10 @@ full explanation todo
 ## Remove Empty Groups
 
 Removes empty vertex groups from the selected object.
+
+## Remove Empty Shape Keys
+
+Removes shape keys that modify no vertices.
 
 ## Create Copy Constraints
 
@@ -54,7 +59,7 @@ Armature 2
 ```
 
 Selecting both armatures, with `Armature 1` as the active object, running `Create Copy Constraints` will create a copy
-transforms constraint to the `Head` bone in `Armature 2` so it tracks the corresponding bone in `Armature 1`.
+transforms constraint on the `Head` bone in `Armature 2` so it tracks the corresponding bone in `Armature 1`.
 
 ## Split Armature with Parents
 
