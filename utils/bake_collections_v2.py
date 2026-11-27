@@ -1,7 +1,7 @@
 import os
 import logging
 from itertools import groupby
-from typing import Literal, cast
+from typing import Literal, cast, Iterable
 
 import bpy
 import bmesh
@@ -28,6 +28,7 @@ class BuildMetadata:
     deletes: list[str]
     keeps: list[str]
     uv_tiles: dict[str, tuple[int, int]]
+    blendshapes: dict[str, float]
 
 
 @dataclass
@@ -70,6 +71,8 @@ class ArmatureCloneSet:
 
         return sorted(self.armatures.values(), key=lambda obj: (-parse_priority(obj), obj.location.z))
 
+def collect_tags(tag_name: str, objects: Iterable[bpy.types.ID]) -> list[str]:
+    return [x for x in (get_tag(obj, tag_name) for obj in objects) if x is not None]
 
 def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetadata:
     logger.info("Collecting build metadata")
@@ -102,27 +105,44 @@ def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetada
             new_marker.users_collection[0].objects.unlink(new_marker)
         collection.objects.link(bpy.data.objects[marker_name])
 
-    masks: list[str] = list(set(get_tag(obj, 'mask') for obj in collection.all_objects) - {None})
+    masks = collect_tags('mask', collection.all_objects)
     logger.debug(f"  Found masks: {', '.join(masks)}")
-    deletes: list[str] = list(set(get_tag(obj, 'delete') for obj in collection.all_objects) - {None})
+    deletes = collect_tags('delete', collection.all_objects)
     logger.debug(f"  Found deletes: {', '.join(deletes)}")
-    keeps: list[str] = list(set(get_tag(obj, 'keep') for obj in collection.all_objects) - {None})
+    keeps = collect_tags('keep', collection.all_objects)
     logger.debug(f"  Found keeps: {', '.join(keeps)}")
     floor_z = min((obj.location.z for obj in collection.all_objects if has_tag(obj, 'floor')), default=0.0)
     logger.debug(f"  Found floor Z: {floor_z}")
 
-    def parse_group_tile(value: str) -> tuple[str, tuple[int, int]]:
+    def parse_group_tile(value: str) -> tuple[str, tuple[int, int]] | None:
         split_value = value.split(':')
         group_name = split_value[0]
-        tile = parse_uv_tile(split_value[1]) if len(split_value) > 1 else (0, 0)
+        if len(split_value) != 2:
+            logger.error(f"invalid group tile string {value} (missing ':' separator)")
+            return None
+        tile = parse_uv_tile(split_value[1])
         return group_name, tile
-    group_tiles: list[str] = list(set(get_tag(obj, 'group_tile') for obj in collection.all_objects) - {None})
-    parsed_tiles = [parse_group_tile(value) for value in group_tiles]
+
+    parsed_tiles = [parse_group_tile(value) for value in collect_tags('group_tile', collection.all_objects)]
     uv_tiles = {group_name: tile for group_name, tile in parsed_tiles}
     for group_name, tile in uv_tiles.items():
         logger.debug(f"  Found group tile: {group_name} -> {tile}")
 
-    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes, keeps, uv_tiles)
+    def parse_blendshape(value: str) -> tuple[str, float]:
+        split_value = value.split(':')
+        if len(split_value) != 2:
+            logger.error(f"invalid blendshape string {value} (missing ':' separator)")
+            return split_value[0], 0
+        try:
+            return split_value[0], float(split_value[1])
+        except ValueError:
+            logger.error(f"invalid blendshape weight string {split_value[1]} for blendshape {split_value[0]}")
+            return split_value[0], 0
+
+    parsed_blendshapes = [parse_blendshape(value) for value in collect_tags('blendshape', collection.all_objects)]
+    blendshapes = {name: value for name, value in parsed_blendshapes}
+
+    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes, keeps, uv_tiles, blendshapes)
 
 
 def parse_uv_tile(tile_str: str | None) -> tuple[int, int]:
@@ -215,6 +235,7 @@ def bake_collection(collection: Collection, export_directory: str, debug_halt: s
         return
 
     apply_armature_pose(merged_armature)
+    apply_export_blendshapes(merged_meshes, build_metadata)
 
     set_selection([merged_armature])
     merged_armature.location.z -= build_metadata.floor_z
@@ -438,6 +459,14 @@ def apply_armature_pose(merged_armature: Object) -> None:
         bpy.data.objects['Armature'].name = '_Armature'
     merged_armature.name = 'Armature'
 
+def apply_export_blendshapes(merged_meshes: list[Object], build_metadata: BuildMetadata) -> None:
+    for obj in merged_meshes:
+        if obj.type == 'MESH':
+            mesh_data = cast(bpy.types.Mesh, obj.data)
+            if mesh_data.shape_keys is not None:
+                for name, value in build_metadata.blendshapes.items():
+                    if name in mesh_data.shape_keys.key_blocks:
+                        mesh_data.shape_keys.key_blocks[name].value = 0
 
 def export_mesh(objects: list[Object], build_metadata: BuildMetadata, filepath: str) -> None:
     set_selection(objects)
