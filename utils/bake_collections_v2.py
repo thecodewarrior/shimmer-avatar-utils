@@ -460,13 +460,14 @@ def apply_armature_pose(merged_armature: Object) -> None:
     merged_armature.name = 'Armature'
 
 def apply_export_blendshapes(merged_meshes: list[Object], build_metadata: BuildMetadata) -> None:
+    logger.debug(f'Applying {len(build_metadata.blendshapes)} blendshapes to {len(merged_meshes)} meshes')
     for obj in merged_meshes:
         if obj.type == 'MESH':
             mesh_data = cast(bpy.types.Mesh, obj.data)
             if mesh_data.shape_keys is not None:
                 for name, value in build_metadata.blendshapes.items():
                     if name in mesh_data.shape_keys.key_blocks:
-                        mesh_data.shape_keys.key_blocks[name].value = 0
+                        mesh_data.shape_keys.key_blocks[name].value = value
 
 def export_mesh(objects: list[Object], build_metadata: BuildMetadata, filepath: str) -> None:
     set_selection(objects)
