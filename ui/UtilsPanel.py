@@ -16,19 +16,24 @@ class ExportCollectionsPanel(bpy.types.Panel):
         scn = context.scene
 
         col = layout.column()
-        row = col.row(align=True)
-        row.prop(get_shimmer_scene_data(scn), 'export_directory', text='Directory')
-        row.operator("code_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
-        col.prop(get_shimmer_scene_data(scn), 'export_collection_name', text='Collection')
-        col.prop(get_shimmer_scene_data(scn), 'debug_halt', text='Debug Halt')
+        col.operator('shimmer_utils.sort_export_collections', icon="SORTALPHA", text='Sort Collections')
+
         root_name = get_shimmer_scene_data(scn).export_collection_name
-        if root_name and bpy.data.collections[root_name]:
+        col = layout.column(align=True, heading='Export')
+        if root_name in bpy.data.collections:
             for collection in bpy.data.collections[root_name].children:
                 col.operator(
                     'code_utils.export_collections',
                     icon="EXPORT",
                     text=collection.name
                 ).export_collection = collection.name
+
+        row = layout.row(align=True)
+        row.prop(get_shimmer_scene_data(scn), 'export_directory', text='Directory')
+        row.operator("code_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
+        col = layout.column()
+        col.prop(get_shimmer_scene_data(scn), 'export_collection_name', text='Collection')
+        col.prop(get_shimmer_scene_data(scn), 'debug_halt', text='Debug Halt')
 
 
 class OtherPanel(bpy.types.Panel):

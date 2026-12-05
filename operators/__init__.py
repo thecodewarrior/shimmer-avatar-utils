@@ -7,6 +7,7 @@ from .CreateCopyConstraints import CreateCopyConstraintsOperator
 from .ExportCollections import ExportCollectionsOperator
 from .FixBones import FixBonesOperator
 from .RemoveEmptyGroups import RemoveEmptyGroupsOperator
+from .SortExportCollections import SortExportCollectionsOperator
 
 classes = [
     ExportCollectionsOperator,
@@ -16,6 +17,7 @@ classes = [
     CreateCopyConstraintsOperator,
     SplitArmatureWithParents,
     RemoveEmptyShapeKeysOperator,
+    SortExportCollectionsOperator,
 ]
 
 def register_operators():
