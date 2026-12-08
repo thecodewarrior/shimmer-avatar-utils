@@ -300,9 +300,9 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
     tile_groups = {name: tile for name, tile in build_metadata.uv_tiles.items() if name in baked_object.vertex_groups}
     if len(tile_groups) > 0:
         bpy.ops.object.mode_set(mode='EDIT', toggle=False)
-        bpy.ops.mesh.select_all(action='DESELECT')
         bpy.ops.mesh.select_mode(type='FACE')
         for group_name, tile in tile_groups.items():
+            bpy.ops.mesh.select_all(action='DESELECT')
             logger.info(f'Applying group uv tile offset {tile} to mesh {baked_object.name}, group {group_name}')
             baked_object.vertex_groups.active = baked_object.vertex_groups[group_name]
             bpy.ops.object.vertex_group_select()
