@@ -3,7 +3,7 @@ import bpy
 
 class FixBonesOperator(bpy.types.Operator):
     """Fix bone names"""
-    bl_idname = "code_utils.fix_bones"
+    bl_idname = "shimmer_utils.fix_bones"
     bl_label = "Fix Bones"
 
     @classmethod

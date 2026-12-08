@@ -5,7 +5,7 @@ from ..data import get_shimmer_scene_data
 
 
 class ExportCollectionsPanel(bpy.types.Panel):
-    bl_idname = 'VIEW3D_PT_code_utils__export_collections'
+    bl_idname = 'VIEW3D_PT_shimmer_utils__export_collections'
     bl_category = "Shimmer"
     bl_label = "Export Collections"
     bl_space_type = 'VIEW_3D'
@@ -23,21 +23,21 @@ class ExportCollectionsPanel(bpy.types.Panel):
         if root_name in bpy.data.collections:
             for collection in bpy.data.collections[root_name].children:
                 col.operator(
-                    'code_utils.export_collections',
+                    'shimmer_utils.export_collections',
                     icon="EXPORT",
                     text=collection.name
                 ).export_collection = collection.name
 
         row = layout.row(align=True)
         row.prop(get_shimmer_scene_data(scn), 'export_directory', text='Directory')
-        row.operator("code_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
+        row.operator("shimmer_utils.export_directory_file_selector", icon="FILE_FOLDER", text="")
         col = layout.column()
         col.prop(get_shimmer_scene_data(scn), 'export_collection_name', text='Collection')
         col.prop(get_shimmer_scene_data(scn), 'debug_halt', text='Debug Halt')
 
 
 class OtherPanel(bpy.types.Panel):
-    bl_idname = 'VIEW3D_PT_code_utils__other'
+    bl_idname = 'VIEW3D_PT_shimmer_utils__other'
     bl_category = "Shimmer"
     bl_label = "Other"
     bl_space_type = 'VIEW_3D'
@@ -48,14 +48,14 @@ class OtherPanel(bpy.types.Panel):
         scn = context.scene
 
         col = layout.column()
-        col.operator('code_utils.remove_empty_groups', icon="GROUP_VERTEX", text='Remove Empty Groups')
+        col.operator('shimmer_utils.remove_empty_groups', icon="GROUP_VERTEX", text='Remove Empty Groups')
         col.operator('shimmer_utils.remove_empty_shapekeys', icon="SHAPEKEY_DATA", text='Remove Empty Shape Keys')
-        col.operator('code_utils.create_bone_mesh', icon="BONE_DATA", text='Create Bone Mesh')
+        col.operator('shimmer_utils.create_bone_mesh', icon="BONE_DATA", text='Create Bone Mesh')
         col.operator('shimmer_utils.create_copy_constraints', icon="BONE_DATA", text='Create Copy Constraints')
         col.operator('shimmer_utils.split_armature_with_parents', icon="BONE_DATA", text='Split Armature with Parents')
 
 class ExportDirectoryFileSelector(bpy.types.Operator):
-    bl_idname = "code_utils.export_directory_file_selector"
+    bl_idname = "shimmer_utils.export_directory_file_selector"
     bl_label = "Select Export Root"
 
     directory: bpy.props.StringProperty(
@@ -70,7 +70,7 @@ class ExportDirectoryFileSelector(bpy.types.Operator):
             msg = "Please select a directory not a file\n" + userpath
             self.report({'WARNING'}, msg)
             return {'CANCELLED'}
-        context.scene.code_utils_data.export_directory = userpath
+        context.scene.shimmer_utils_data.export_directory = userpath
         return {'FINISHED'}
 
     def invoke(self, context, event) -> None:

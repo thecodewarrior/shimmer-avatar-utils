@@ -6,7 +6,7 @@ from ..utils.bake_collections_v2 import bake_collection
 
 class ExportCollectionsOperator(bpy.types.Operator):
     """Tooltip"""
-    bl_idname = "code_utils.export_collections"
+    bl_idname = "shimmer_utils.export_collections"
     bl_label = "Export Collections"
 
     export_collection: bpy.props.StringProperty(name='collection')
