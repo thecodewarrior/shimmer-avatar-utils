@@ -1,17 +1,17 @@
 import os
 import logging
 from itertools import groupby
-from typing import Literal, cast, Iterable
+from typing import Literal, cast, Iterable, Iterator, NamedTuple
 
 import bpy
 import bmesh
 import mathutils
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from bpy.types import Collection, Object, ArmatureModifier, Mesh
 
-from . import deselect_all, set_selection, merge_armatures, purge_all, get_tags, get_tag, has_tag, \
-    format_tags, set_active_object
+from . import deselect_all, set_selection, merge_armatures, purge_all, set_active_object
+from .tags import parse_tags, find_tag, collect_tags, Tag
 
 logger = logging.getLogger('shimmer.bake_collections_v2')
 FbxScaleType = Literal["FBX_SCALE_NONE", "FBX_SCALE_UNITS", "FBX_SCALE_CUSTOM", "FBX_SCALE_ALL"]
@@ -24,78 +24,117 @@ BAKED_SUFFIX = ' baked'
 class BuildMetadata:
     fbx_scale: FbxScaleType
     floor_z: float
-    masks: list[str]
-    deletes: list[str]
-    keeps: list[str]
-    uv_tiles: dict[str, tuple[int, int]]
     blendshapes: dict[str, float]
+
+
+class UVTile(NamedTuple):
+    u: int
+    v: int
+
+
+@dataclass
+class MeshMetadata:
+    submesh: str
+    mask_groups: set[str] = field(default_factory=set)
+    delete_groups: set[str] = field(default_factory=set)
+    keep_groups: set[str] = field(default_factory=set)
+    main_tile: UVTile = field(default_factory=lambda: UVTile(u=0, v=0))
+    group_tiles: dict[str, UVTile] = field(default_factory=dict)
+    force_armature: bpy.types.Object | None = field(default=None)
+
+    def add_tag(self, tag: Tag) -> None:
+        def parse_uv_tile(row_str: str, col_str: str) -> UVTile:
+            row_int = int(row_str)
+            col_int = int(col_str)
+            if row_int < 0 or col_int < 0 or row_int > 3 or col_int > 3:
+                raise RuntimeError(f"Invalid UV tile {row_int},{col_int}. Tile indices must be in the range [0,3]")
+            else:
+                return UVTile(u=col_int, v=row_int)
+
+        try:
+            if tag.name == 'mask':
+                group, = tag
+                self.mask_groups.add(group)
+            elif tag.name == 'delete':
+                group, = tag
+                self.delete_groups.add(group)
+            elif tag.name == 'keep':
+                group, = tag
+                self.keep_groups.add(group)
+            elif tag.name == 'uv_tile':
+                row, col = tag
+                self.main_tile = parse_uv_tile(row, col)
+            elif tag.name == 'group_tile':
+                name, row, col = tag
+                self.group_tiles[name] = parse_uv_tile(row, col)
+            elif tag.name == 'force_armature':
+                name, = tag
+                if name in bpy.data.objects:
+                    self.force_armature = bpy.data.objects[name]
+                else:
+                    raise RuntimeError(f"Armature {name} does not exist")
+            elif tag.name == 'mesh':
+                name, = tag
+                self.submesh = name
+        except RuntimeError as e:
+            logger.error(f"Error parsing tag {tag}", e)
+
+    def add_tags(self, tags: Iterable[Tag] | Iterator[Tag]):
+        for tag in tags:
+            self.add_tag(tag)
+
+    def clone(self) -> 'MeshMetadata':
+        return MeshMetadata(
+            submesh=self.submesh,
+            mask_groups=set(self.mask_groups),
+            delete_groups=set(self.delete_groups),
+            keep_groups=set(self.keep_groups),
+            main_tile=self.main_tile,
+            group_tiles=dict(self.group_tiles),
+            force_armature=self.force_armature,
+        )
 
 
 @dataclass
 class MeshInfo:
     original_object: Object
-    submesh: str
-    armatures: list[Object]
     baked_object: Object | None
-    uv_tile: tuple[int, int]
-    use_keep: bool
+    armatures: list[Object]
+    metadata: MeshMetadata
 
-
-class ArmatureCloneSet:
-    baked_collection: Collection
-    armatures: dict[str, Object]
-
-    def __init__(self, baked_collection: Collection) -> None:
-        self.baked_collection = baked_collection
-        self.armatures = {}
-
-    def get_armature_clone(self, existing_armature: Object) -> Object:
-        if existing_armature.name in self.armatures:
-            return self.armatures[existing_armature.name]
-        logger.debug(f"Cloning armature {existing_armature.name}")
-        cloned_armature = existing_armature.copy()
-        cloned_armature.data = cloned_armature.data.copy()
-        self.baked_collection.objects.link(cloned_armature)
-        self.armatures[existing_armature.name] = cloned_armature
-        logger.debug(f'Cloned armature {existing_armature.name} -> {cloned_armature.name}')
-        return cloned_armature
-
-    def armature_merge_set(self) -> list[Object]:
-        def parse_priority(obj: Object):
-            if not has_tag(obj, 'merge_priority'):
-                return 0
-            try:
-                return float(get_tag(obj, 'merge_priority'))
-            except ValueError:
-                return 0
-
-        return sorted(self.armatures.values(), key=lambda obj: (-parse_priority(obj), obj.location.z))
-
-def collect_tags(tag_name: str, objects: Iterable[bpy.types.ID]) -> list[str]:
-    return [x for x in (get_tag(obj, tag_name) for obj in objects) if x is not None]
 
 def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetadata:
     logger.info("Collecting build metadata")
-    # find the fbx scale from tags
     fbx_scale: FbxScaleType | None = None
-    for obj in collection.objects:
-        if obj.type == 'EMPTY' and get_tag(obj, 'fbx.unit') == 'meter':
-            logger.debug("  Found meter tagged object")
-            fbx_scale = FBX_SCALE_UNITS
-        if obj.type == 'EMPTY' and get_tag(obj, 'fbx.unit') == 'cm':
-            logger.debug("  Found centimeter tagged object")
-            fbx_scale = FBX_SCALE_NONE
+    blendshapes: dict[str, float] = {}
+    floor_z = 0
+
+    for tag, obj in collect_tags(collection.all_objects):
+        try:
+            if tag.name == 'blendshape':
+                name, weight = tag
+                blendshapes[name] = max(0, min(1, float(weight)))
+            elif tag.name == 'floor':
+                floor_z = max(floor_z, obj.location.z)
+            elif tag.name == 'fbx.unit':
+                unit, = tag
+                if unit == 'meter':
+                    fbx_scale = FBX_SCALE_UNITS
+                elif unit == 'cm':
+                    fbx_scale = FBX_SCALE_NONE
+        except RuntimeError as e:
+            logger.error(f"Error parsing tag {tag}", e)
 
     # add the fbx scale if missing
     if fbx_scale is None:
         logger.debug("  No scale tagged object, adding one")
         if os.path.exists(filepath):
             logger.debug("    Output file exists, using centimeter tag")
-            marker_name = '[fbx.unit=cm]'
+            marker_name = '[fbx.unit:cm]'
             fbx_scale = FBX_SCALE_NONE
         else:
             logger.debug("    Output file does not exist, using meter tag")
-            marker_name = '[fbx.unit=meter]'
+            marker_name = '[fbx.unit:meter]'
             fbx_scale = FBX_SCALE_UNITS
         if marker_name not in bpy.data.objects:
             logger.debug("    Existing marker object not found, creating a new one")
@@ -105,105 +144,41 @@ def collect_build_metadata(collection: Collection, filepath: str) -> BuildMetada
             new_marker.users_collection[0].objects.unlink(new_marker)
         collection.objects.link(bpy.data.objects[marker_name])
 
-    masks = collect_tags('mask', collection.all_objects)
-    logger.debug(f"  Found masks: {', '.join(masks)}")
-    deletes = collect_tags('delete', collection.all_objects)
-    logger.debug(f"  Found deletes: {', '.join(deletes)}")
-    keeps = collect_tags('keep', collection.all_objects)
-    logger.debug(f"  Found keeps: {', '.join(keeps)}")
-    floor_z = min((obj.location.z for obj in collection.all_objects if has_tag(obj, 'floor')), default=0.0)
-    logger.debug(f"  Found floor Z: {floor_z}")
-
-    def parse_group_tile(value: str) -> tuple[str, tuple[int, int]] | None:
-        split_value = value.split(':')
-        group_name = split_value[0]
-        if len(split_value) != 2:
-            logger.error(f"invalid group tile string {value} (missing ':' separator)")
-            return None
-        tile = parse_uv_tile(split_value[1])
-        return group_name, tile
-
-    parsed_tiles = [parse_group_tile(value) for value in collect_tags('group_tile', collection.all_objects)]
-    uv_tiles = {group_name: tile for group_name, tile in parsed_tiles}
-    for group_name, tile in uv_tiles.items():
-        logger.debug(f"  Found group tile: {group_name} -> {tile}")
-
-    def parse_blendshape(value: str) -> tuple[str, float]:
-        split_value = value.split(':')
-        if len(split_value) != 2:
-            logger.error(f"invalid blendshape string {value} (missing ':' separator)")
-            return split_value[0], 0
-        try:
-            return split_value[0], float(split_value[1])
-        except ValueError:
-            logger.error(f"invalid blendshape weight string {split_value[1]} for blendshape {split_value[0]}")
-            return split_value[0], 0
-
-    parsed_blendshapes = [parse_blendshape(value) for value in collect_tags('blendshape', collection.all_objects)]
-    blendshapes = {name: value for name, value in parsed_blendshapes}
-
-    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, masks, deletes, keeps, uv_tiles, blendshapes)
+    return BuildMetadata(fbx_scale or FBX_SCALE_UNITS, floor_z, blendshapes)
 
 
-def parse_uv_tile(tile_str: str | None) -> tuple[int, int]:
-    if tile_str is None:
-        return 0, 0
-    split_str = tile_str.split(',')
-    if len(split_str) != 2:
-        print(f"invalid UV tile string {tile_str}")
-        return 0, 0
+def collect_mesh_info(obj: Object, collection_metadata: MeshMetadata) -> MeshInfo:
+    logger.debug(f"Collecting mesh info for {obj.name}")
+    mesh_metadata = collection_metadata.clone()
+    mesh_metadata.add_tags(parse_tags(obj))
 
-    try:
-        tile_u = int(split_str[0])
-        tile_v = int(split_str[1])
-        if tile_u < 0 or tile_v < 0 or tile_u > 3 or tile_v > 3:
-            print(f"invalid UV tiles {tile_u},{tile_v}. Tiles must be in the range [0,3]")
-            return 0, 0
-        else:
-            return tile_u, tile_v
-    except ValueError:
-        print(f"invalid tile UV tile string {tile_str}")
-        return 0, 0
+    armatures: list[Object]
+    if mesh_metadata.force_armature is not None:
+        armatures = [mesh_metadata.force_armature]
+    else:
+        armatures = [m.object for m in obj.modifiers if m.type == 'ARMATURE' and m.object is not None]
+
+    return MeshInfo(
+        original_object=obj,
+        baked_object=None,
+        armatures=armatures,
+        metadata=mesh_metadata,
+    )
 
 
-def collect_mesh_info(obj: Object, default_mesh_name: str, tags: dict[str, str]) -> MeshInfo:
-    logger.debug(f"Collecting mesh info for {obj.name} with tags {format_tags(tags)}")
-
-    submesh: str = tags.get("mesh") or default_mesh_name
-    armatures: list[Object] = [m.object for m in obj.modifiers if m.type == 'ARMATURE' and m.object is not None]
-
-    force_armature = tags.get("force_armature")
-    if force_armature:
-        if force_armature in bpy.data.objects:
-            logger.debug(f"  Using forced armature {force_armature}")
-            armatures = [bpy.data.objects[force_armature]]
-        else:
-            logger.error(f"  Forced armature {force_armature} does not exist")
-            armatures = []
-
-    uv_tile = parse_uv_tile(tags.get("uv_tile"))
-    use_keep = 'use_keep' in tags
-    armature_strings = ', '.join(armature.name for armature in armatures)
-    logger.debug(f"  Mesh info for {obj.name}: submesh={submesh}, armatures=[{armature_strings}], uv_tile={uv_tile}, use_keep={use_keep}")
-    return MeshInfo(original_object=obj, submesh=submesh, armatures=armatures, baked_object=None, uv_tile=uv_tile, use_keep=use_keep)
-
-
-def collect_meshes(collection: Collection, default_mesh_name: str, inherited_tags: dict[str, str] | None = None) -> \
-        list[MeshInfo]:
+def collect_meshes(collection: Collection, parent_metadata: MeshMetadata) -> list[MeshInfo]:
     if collection.name.endswith(BAKED_SUFFIX):
         logger.debug(f"Ignoring baked collection {collection.name}")
         return []
-    override_tags = get_tags(collection) | (inherited_tags or {})
-    logger.debug(f"Collecting meshes from {collection.name} (inherited tags: {inherited_tags}, "
-                 f"override tags: {override_tags})")
-    meshes = [
-        collect_mesh_info(obj, default_mesh_name, get_tags(obj) | override_tags)
-        for obj in collection.objects
-        if obj.type == 'MESH'
-    ]
+
+    logger.debug(f"Collecting meshes from {collection.name}")
+    collection_metadata = parent_metadata.clone()
+    collection_metadata.add_tags(parse_tags(collection))
+    collection_metadata.add_tags(tag for tag, obj in collect_tags(obj for obj in collection.objects if obj.type == 'EMPTY'))
+    meshes = [collect_mesh_info(obj, collection_metadata) for obj in collection.objects if obj.type == 'MESH']
     for child in collection.children:
-        meshes += collect_meshes(child, default_mesh_name, override_tags)
-    return sorted(meshes, key=lambda info: (info.submesh, info.original_object.name))
+        meshes += collect_meshes(child, collection_metadata)
+    return sorted(meshes, key=lambda info: (info.metadata.submesh, info.original_object.name))
 
 
 def bake_collection(collection: Collection, export_directory: str, debug_halt: str) -> None:
@@ -215,7 +190,7 @@ def bake_collection(collection: Collection, export_directory: str, debug_halt: s
     file_name = collection.name.split('/')[-1]
     baked_collection = create_baked_collection(collection)
     build_metadata = collect_build_metadata(collection, filepath)
-    meshes = collect_meshes(collection, file_name)
+    meshes = collect_meshes(collection, MeshMetadata(submesh=file_name))
     armatures = list(set(armature for mesh in meshes for armature in mesh.armatures))
     logger.info(f"Found {len(meshes)} meshes with {len(armatures)} armatures")
 
@@ -286,18 +261,19 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
     set_selection([baked_object])
     bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
     logger.info(f'Cloned object {info.original_object.name} -> {baked_object.name}')
+    metadata = info.metadata
 
     for index, uvmap in enumerate(mesh_data.uv_layers):
         uvmap.name = f"UV{index}"
 
-    if info.uv_tile != (0, 0):
-        logger.info(f'Applying uv tile offset {info.uv_tile} to mesh {baked_object.name}')
+    if metadata.main_tile.u != 0 or metadata.main_tile.v != 0:
+        logger.info(f'Applying uv tile offset {metadata.main_tile} to mesh {baked_object.name}')
         for uvmap in mesh_data.uv_layers:
             for uv in uvmap.uv:
-                uv.vector.x = uv.vector.x + info.uv_tile[0]
-                uv.vector.y = uv.vector.y + info.uv_tile[1]
+                uv.vector.x = uv.vector.x + metadata.main_tile.u
+                uv.vector.y = uv.vector.y + metadata.main_tile.v
 
-    tile_groups = {name: tile for name, tile in build_metadata.uv_tiles.items() if name in baked_object.vertex_groups}
+    tile_groups = {name: tile for name, tile in metadata.group_tiles.items() if name in baked_object.vertex_groups}
     if len(tile_groups) > 0:
         bpy.ops.object.mode_set(mode='EDIT', toggle=False)
         bpy.ops.mesh.select_mode(type='FACE')
@@ -314,8 +290,8 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
                     for loop_vert in face.loops:
                         loop_uv = cast(bmesh.types.BMLoopUV, loop_vert[uv_layer])
                         # subtract the global tile since we added that earlier
-                        loop_uv.uv.x = loop_uv.uv.x + tile[0] - info.uv_tile[0]
-                        loop_uv.uv.y = loop_uv.uv.y + tile[1] - info.uv_tile[1]
+                        loop_uv.uv.x = loop_uv.uv.x + tile.u - metadata.main_tile.u
+                        loop_uv.uv.y = loop_uv.uv.y + tile.v - metadata.main_tile.v
             bmesh.update_edit_mesh(baked_object.data)
             bm.free()
         bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
@@ -331,13 +307,13 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
             logger.debug(f'  Cloned object {info.original_object.name} -> {baked_object.name}')
             bpy.ops.object.modifier_remove(modifier=modifier.name)
 
-    for mask in build_metadata.masks:
+    for mask in metadata.mask_groups:
         if mask in baked_object.vertex_groups:
             bpy.ops.object.modifier_add(type='MASK')
             baked_object.modifiers[-1].invert_vertex_group = True
             baked_object.modifiers[-1].vertex_group = mask
 
-    delete_groups = [delete for delete in build_metadata.deletes if delete in baked_object.vertex_groups]
+    delete_groups = [delete for delete in metadata.delete_groups if delete in baked_object.vertex_groups]
     if len(delete_groups) > 0:
         bpy.ops.object.mode_set(mode='EDIT', toggle=False)
         bpy.ops.mesh.select_all(action='DESELECT')
@@ -348,7 +324,7 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
             bpy.ops.mesh.delete(type='FACE')
         bpy.ops.object.mode_set(mode='OBJECT', toggle=False)
 
-    keep_groups = [keep for keep in build_metadata.keeps if keep in baked_object.vertex_groups] if info.use_keep else []
+    keep_groups = [keep for keep in metadata.keep_groups if keep in baked_object.vertex_groups]
     if len(keep_groups) > 0:
         bpy.ops.object.mode_set(mode='EDIT', toggle=False)
         bpy.ops.mesh.select_all(action='DESELECT')
@@ -376,14 +352,15 @@ def join_armatures(armatures: list[Object], baked_collection: Collection) -> Obj
     logger.debug(f'Joining {len(armatures)} armatures')
 
     def parse_priority(obj: Object):
-        if not has_tag(obj, 'merge_priority'):
-            return 0
+        tag = find_tag(obj, 'merge_priority')
+        if tag is None:
+            return 1000000
         try:
-            return float(get_tag(obj, 'merge_priority'))
+            return float(tag[0])
         except ValueError:
-            return 0
+            return 1000000
 
-    sorted_armatures = sorted(armatures, key=lambda obj: (-parse_priority(obj), obj.location.z))
+    sorted_armatures = sorted(armatures, key=lambda obj: (parse_priority(obj), obj.location.z))
     logger.debug(f"  Sorted armatures: [{', '.join(obj.name for obj in sorted_armatures)}]")
 
     if len(sorted_armatures) > 1:
@@ -410,7 +387,7 @@ def merge_meshes(all_meshes: list[MeshInfo], merged_armature: Object) -> list[Ob
     bpy.ops.object.parent_set(type='OBJECT')
     grouped_meshes: dict[str, list[MeshInfo]] = {
         submesh: list(meshes)
-        for submesh, meshes in groupby(all_meshes, key=lambda info: info.submesh)
+        for submesh, meshes in groupby(all_meshes, key=lambda info: info.metadata.submesh)
     }
     logger.info(f"Merging meshes: submeshes={', '.join(grouped_meshes.keys())}")
 
@@ -447,7 +424,7 @@ def apply_armature_pose(merged_armature: Object) -> None:
         bpy.context.scene.armature = merged_armature.name  # cats uses this because... reasons
         bpy.ops.cats_manual.pose_to_rest()
     except AttributeError:
-        pass # ignore when cats is not present
+        pass  # ignore when cats is not present
     except RuntimeError as e:
         if 'bpy.ops.object.hide_view_clear.poll' not in str(e):
             raise e
@@ -459,6 +436,7 @@ def apply_armature_pose(merged_armature: Object) -> None:
         bpy.data.objects['Armature'].name = '_Armature'
     merged_armature.name = 'Armature'
 
+
 def apply_export_blendshapes(merged_meshes: list[Object], build_metadata: BuildMetadata) -> None:
     logger.debug(f'Applying {len(build_metadata.blendshapes)} blendshapes to {len(merged_meshes)} meshes')
     for obj in merged_meshes:
@@ -468,6 +446,7 @@ def apply_export_blendshapes(merged_meshes: list[Object], build_metadata: BuildM
                 for name, value in build_metadata.blendshapes.items():
                     if name in mesh_data.shape_keys.key_blocks:
                         mesh_data.shape_keys.key_blocks[name].value = value
+
 
 def export_mesh(objects: list[Object], build_metadata: BuildMetadata, filepath: str) -> None:
     set_selection(objects)

@@ -1,4 +1,4 @@
-from typing import TypeVar, Sequence
+from typing import TypeVar, Sequence, NamedTuple
 import re
 import logging
 
@@ -126,10 +126,15 @@ def purge_all():
             return
 
 
-tag_pattern = re.compile(r'\[([^]=]+)(?:=([^]=]+))?]')
+tag_pattern = re.compile(r'\[([^]]+)]')
+
+class Tag(NamedTuple):
+    name: str
+    values: list[str]
 
 
-def get_tags(name_or_obj: str | bpy.types.ID) -> dict[str, str]:
+def get_tags(name_or_obj: str | bpy.types.ID) -> list[tuple[str, str]]:
+
     name = name_or_obj if isinstance(name_or_obj, str) else name_or_obj.name
     matches: list[tuple[str, str]] = tag_pattern.findall(name)
     return {key.strip(): value.strip() for key, value in matches}

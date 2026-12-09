@@ -8,6 +8,7 @@ from .ExportCollections import ExportCollectionsOperator
 from .FixBones import FixBonesOperator
 from .RemoveEmptyGroups import RemoveEmptyGroupsOperator
 from .SortExportCollections import SortExportCollectionsOperator
+from .UpdateTagConvention import UpdateTagConvention
 
 classes = [
     ExportCollectionsOperator,
@@ -18,6 +19,7 @@ classes = [
     SplitArmatureWithParents,
     RemoveEmptyShapeKeysOperator,
     SortExportCollectionsOperator,
+    UpdateTagConvention,
 ]
 
 def register_operators():
