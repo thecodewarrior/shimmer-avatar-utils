@@ -3,12 +3,18 @@ schema_version = "1.0.0"
 id = "shimmer_utils"
 version = "1.0.0"
 name = "Shimmer's Utils"
-tagline = "Avatar export tools"
+tagline = "VRChat avatar export tools"
 maintainer = "thecodewarrior"
 tags = ["3D View"]
 type = "add-on"
 
 blender_version_min = "4.2.0"
 license = [
-  "SPDX:GPL-3.0-or-later"
+  "GPL-3.0-or-later"
+]
+
+[build]
+paths_exclude_pattern = [
+  "/build",
+  "/venv"
 ]
