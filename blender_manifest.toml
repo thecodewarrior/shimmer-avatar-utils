@@ -5,7 +5,7 @@ version = "1.0.0"
 name = "Shimmer's Utils"
 tagline = "VRChat avatar export tools"
 maintainer = "thecodewarrior"
-tags = ["3D View"]
+tags = ["Import-Export"]
 type = "add-on"
 
 blender_version_min = "4.2.0"
