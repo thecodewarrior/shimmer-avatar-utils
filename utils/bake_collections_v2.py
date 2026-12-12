@@ -316,6 +316,7 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
     delete_groups = [delete for delete in metadata.delete_groups if delete in baked_object.vertex_groups]
     if len(delete_groups) > 0:
         bpy.ops.object.mode_set(mode='EDIT', toggle=False)
+        bpy.ops.mesh.reveal()
         bpy.ops.mesh.select_all(action='DESELECT')
         bpy.ops.mesh.select_mode(type='FACE')
         for delete in delete_groups:
@@ -327,6 +328,7 @@ def clone_mesh(build_metadata: BuildMetadata, baked_collection: Collection, info
     keep_groups = [keep for keep in metadata.keep_groups if keep in baked_object.vertex_groups]
     if len(keep_groups) > 0:
         bpy.ops.object.mode_set(mode='EDIT', toggle=False)
+        bpy.ops.mesh.reveal()
         bpy.ops.mesh.select_all(action='DESELECT')
         bpy.ops.mesh.select_mode(type='FACE')
         for keep in keep_groups:
