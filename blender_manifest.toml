@@ -2,11 +2,12 @@ schema_version = "1.0.0"
 
 id = "shimmer_utils"
 version = "1.0.0"
-name = "Shimmer's Utils"
+name = "Shimmer's Avatar Utils"
 tagline = "VRChat avatar export tools"
 maintainer = "thecodewarrior"
 tags = ["Import-Export"]
 type = "add-on"
+website = "https://github.com/thecodewarrior/shimmer-avatar-utils"
 
 blender_version_min = "4.2.0"
 license = [
@@ -19,5 +20,6 @@ paths_exclude_pattern = [
   "/.git/",
   "/.github/",
   "/build/",
-  "/venv/"
+  "/venv/",
+  "/readme_assets/",
 ]
