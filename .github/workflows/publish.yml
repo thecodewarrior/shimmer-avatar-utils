@@ -68,6 +68,7 @@ jobs:
 
       - name: Build extension
         run: |
+          mkdir build
           blender --command extension build --output-dir build
           if [ ! -f "build/${ZIP_NAME}" ]; then
             echo "::error::Expected build artifact 'build/${ZIP_NAME}' was not produced"
