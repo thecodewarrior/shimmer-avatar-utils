@@ -1,0 +1,138 @@
+name: Publish extension
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-extension
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: 4.2.23
+  PAGES_BASE_URL: https://thecodewarrior.github.io/shimmer-avatar-utils
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read manifest and check tag
+        run: |
+          eval "$(python3 - <<'PY'
+          import tomllib
+
+          with open("blender_manifest.toml", "rb") as f:
+              m = tomllib.load(f)
+          print(f"MANIFEST_VERSION={m['version']}")
+          print(f"BLENDER_MIN={m['blender_version_min']}")
+          print(f"EXT_ID={m['id']}")
+          PY
+          )"
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [ "${TAG_VERSION}" != "${MANIFEST_VERSION}" ]; then
+            echo "::error::Tag version '${TAG_VERSION}' does not match manifest version '${MANIFEST_VERSION}'"
+            exit 1
+          fi
+          {
+            echo "VERSION=${MANIFEST_VERSION}"
+            echo "BLENDER_MIN=${BLENDER_MIN}"
+            echo "ZIP_NAME=${EXT_ID}-${MANIFEST_VERSION}.zip"
+          } >> "$GITHUB_ENV"
+
+      - name: Install Blender
+        run: |
+          PIN_MM="$(echo "${BLENDER_VERSION}" | cut -d. -f1,2)"
+          MIN_MM="$(echo "${BLENDER_MIN}" | cut -d. -f1,2)"
+          if [ "$(printf '%s\n%s\n' "${PIN_MM}" "${MIN_MM}" | sort -V | tail -n1)" != "${MIN_MM}" ]; then
+            echo "::error::Pinned Blender version '${BLENDER_VERSION}' is newer than blender_version_min '${BLENDER_MIN}' in the manifest"
+            exit 1
+          fi
+          BLENDER_DIR="blender-${BLENDER_VERSION}-linux-x64"
+          curl -fL -o blender.tar.xz "https://mirror.blender.org/release/Blender${PIN_MM}/${BLENDER_DIR}.tar.xz"
+          mkdir -p "${RUNNER_TEMP}/blender"
+          tar -xf blender.tar.xz -C "${RUNNER_TEMP}/blender"
+          rm blender.tar.xz
+          echo "${RUNNER_TEMP}/blender/${BLENDER_DIR}" >> "$GITHUB_PATH"
+
+      - name: Validate extension
+        run: blender --command extension validate
+
+      - name: Build extension
+        run: |
+          blender --command extension build --output-dir build
+          if [ ! -f "build/${ZIP_NAME}" ]; then
+            echo "::error::Expected build artifact 'build/${ZIP_NAME}' was not produced"
+            ls -la build || true
+            exit 1
+          fi
+
+      - name: Prepare pages worktree
+        run: |
+          if git fetch origin gh-pages; then
+            git worktree add -B gh-pages pages origin/gh-pages
+          else
+            echo "gh-pages branch not found, creating an orphan branch"
+            git worktree add --orphan -b gh-pages pages
+          fi
+
+      - name: Add zip and generate repository
+        run: |
+          cp -f "build/${ZIP_NAME}" pages/
+          cd pages || exit 1
+          blender --command extension server-generate --repo-dir=.
+          if [ ! -f index.json ]; then
+            echo "::error::server-generate did not produce index.json"
+            exit 1
+          fi
+
+      - name: Commit and push pages branch
+        run: |
+          cd pages || exit 1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit on gh-pages"
+          else
+            git commit -m "Publish shimmer_utils ${VERSION}"
+          fi
+          git push origin gh-pages
+
+      - name: Build release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          INSTALL_URL="${PAGES_BASE_URL}/${ZIP_NAME}?repository=.%2Findex.json&blender_version_min=${BLENDER_MIN}"
+
+          GENERATED=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+            -f tag_name="${GITHUB_REF_NAME}" --jq .body)
+
+          {
+            echo "## Install"
+            echo
+            echo "Drag this link into a Blender window to install the extension:"
+            echo
+            echo "[${ZIP_NAME}](${INSTALL_URL})"
+            echo
+            echo "${GENERATED}"
+          } > notes.md
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" --notes-file notes.md
+          fi
+          gh release upload "${GITHUB_REF_NAME}" "build/${ZIP_NAME}" --clobber
