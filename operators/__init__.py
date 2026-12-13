@@ -1,5 +1,6 @@
 from bpy.utils import register_class, unregister_class
 
+from .AddMarkerEmpty import AddMarkerEmpty
 from .RemoveEmptyShapeKeys import RemoveEmptyShapeKeysOperator
 from .SplitArmatureWithParents import SplitArmatureWithParents
 from .CreateBoneMesh import CreateBoneMeshOperator
@@ -20,6 +21,7 @@ classes = [
     RemoveEmptyShapeKeysOperator,
     SortExportCollectionsOperator,
     UpdateTagConvention,
+    AddMarkerEmpty,
 ]
 
 def register_operators():

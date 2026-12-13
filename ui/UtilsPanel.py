@@ -54,6 +54,8 @@ class OtherPanel(bpy.types.Panel):
         col.operator('shimmer_utils.create_copy_constraints', icon="BONE_DATA")
         col.operator('shimmer_utils.split_armature_with_parents', icon="BONE_DATA")
         col.operator('shimmer_utils.update_tag_convention', icon="SYNTAX_OFF")
+        col.operator('shimmer_utils.add_marker_empty', icon="ADD")
+
 
 
 class ExportDirectoryFileSelector(bpy.types.Operator):
