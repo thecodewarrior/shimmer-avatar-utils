@@ -15,6 +15,9 @@ license = [
 
 [build]
 paths_exclude_pattern = [
-  "/build",
-  "/venv"
+  "/.idea/",
+  "/.git/",
+  "/.github/",
+  "/build/",
+  "/venv/"
 ]
