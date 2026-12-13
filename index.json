@@ -1,0 +1,25 @@
+{
+  "version": "v1",
+  "blocklist": [],
+  "data": [
+    {
+      "schema_version": "1.0.0",
+      "id": "shimmer_utils",
+      "name": "Shimmer's Utils",
+      "tagline": "VRChat avatar export tools",
+      "version": "1.0.0",
+      "type": "add-on",
+      "maintainer": "thecodewarrior",
+      "license": [
+        "GPL-3.0-or-later"
+      ],
+      "blender_version_min": "4.2.0",
+      "tags": [
+        "Import-Export"
+      ],
+      "archive_url": "./shimmer_utils-1.0.0.zip",
+      "archive_size": 23609,
+      "archive_hash": "sha256:6859e3dee5142d41bbae8c1c1fcc963065550a8e23b4107469e6400e0bc0b625"
+    }
+  ]
+}
